@@ -397,10 +397,10 @@
           <div class="stat-line">
             <a href="https://github.com/noktohq/nokto-agent-orchestrator/releases/tag/v1.0.0"
               >v1.0.0</a
+            ><span class="stat-sep">·</span> <a href="#arbeidsflyt">10 steg</a
+            ><span class="stat-sep">·</span> <a href="#testing">195 beståtte tester</a
+            ><span class="stat-sep">·</span> <a href="#sikkerhet">argv-only exec</a
             ><span class="stat-sep">·</span>
-            <a href="#arbeidsflyt">10 steg</a><span class="stat-sep">·</span>
-            <a href="#testing">195 beståtte tester</a><span class="stat-sep">·</span>
-            <a href="#sikkerhet">argv-only exec</a><span class="stat-sep">·</span>
             <a href="#sikkerhet">aldri auto-merge</a>
           </div>
         </section>
@@ -478,8 +478,8 @@
               <span>
                 <div class="log-title">Sekundær kontroll</div>
                 <div class="log-detail">
-                  Codex (read-only sandbox), med Gemini som reserve, når Claude implementerte
-                  eller primærgjennomgangen fant vesentlige funn. Gemini brukes kun til gjennomgang.
+                  Codex (read-only sandbox), med Gemini som reserve, når Claude implementerte eller
+                  primærgjennomgangen fant vesentlige funn. Gemini brukes kun til gjennomgang.
                 </div>
               </span>
             </div>
@@ -600,7 +600,9 @@
             </tr>
             <tr>
               <td>Diffkontroll</td>
-              <td>Faktiske endringer sjekkes mot tillatte stier etter implementering og før push</td>
+              <td>
+                Faktiske endringer sjekkes mot tillatte stier etter implementering og før push
+              </td>
             </tr>
             <tr>
               <td>Hemmelighetsskanning</td>
@@ -704,8 +706,8 @@ pnpm run lint && pnpm run format:check && pnpm run typecheck && pnpm run test &&
             typekontroll, build, produksjonsavhengighetssjekk og hemmelighetsskanning bestod i
             <a href="https://github.com/noktohq/nokto-agent-orchestrator/actions/runs/43450257497"
               >CI 13. november 2026</a
-            >. Worktree-testene bruker ekte midlertidige Git-repositorier. AI-leverandørene
-            testes med mocks; betalte live-integrasjonstester ble ikke kjørt i CI.
+            >. Worktree-testene bruker ekte midlertidige Git-repositorier. AI-leverandørene testes
+            med mocks; betalte live-integrasjonstester ble ikke kjørt i CI.
           </p>
         </section>
 
