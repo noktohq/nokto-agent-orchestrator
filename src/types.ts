@@ -202,4 +202,8 @@ export interface DoctorReport {
   available: boolean;
   version: string | null;
   detail: string;
+  /** Versjonen orkestratorens argv er kontrakttestet mot (kun claude/codex). */
+  testedVersion?: string;
+  /** true når installert versjon er lik testedVersion. */
+  versionTested?: boolean;
 }

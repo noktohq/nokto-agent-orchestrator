@@ -53,11 +53,15 @@ export interface ClaudeOutcome {
   timedOut: boolean;
 }
 
-export async function runClaude(
+/**
+ * Bygger argv for `claude -p`. Eksportert for kontrakttesten mot ekte CLI. Prompten står
+ * rett etter `-p`, før de variadiske verktøylistene, så den ikke slukes av dem.
+ */
+export function buildClaudeArgv(
   prompt: string,
-  config: OrchestratorConfig,
-  opts: RunClaudeOptions
-): Promise<ClaudeOutcome> {
+  config: Pick<OrchestratorConfig, 'claudeBin' | 'claudeModel' | 'claudeMaxBudgetUsd'>,
+  opts: Omit<RunClaudeOptions, 'cwd' | 'repoRoot'>
+): string[] {
   const argv: string[] = [
     config.claudeBin,
     '-p',
@@ -79,6 +83,15 @@ export async function runClaude(
   if (opts.disallowedTools && opts.disallowedTools.length > 0) {
     argv.push('--disallowedTools', ...opts.disallowedTools);
   }
+  return argv;
+}
+
+export async function runClaude(
+  prompt: string,
+  config: OrchestratorConfig,
+  opts: RunClaudeOptions
+): Promise<ClaudeOutcome> {
+  const argv = buildClaudeArgv(prompt, config, opts);
 
   const res = await runCommand(argv, {
     cwd: opts.cwd,

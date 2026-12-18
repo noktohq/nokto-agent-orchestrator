@@ -13,7 +13,7 @@ export interface ImplementationOutcome {
   stderrTail: string;
 }
 
-const IMPLEMENTER_ALLOWED_TOOLS = [
+export const IMPLEMENTER_ALLOWED_TOOLS = [
   'Read',
   'Write',
   'Edit',
@@ -35,7 +35,7 @@ const IMPLEMENTER_ALLOWED_TOOLS = [
  * `node`/`python3` kan fortsatt skrive i .git direkte, så orkestratoren stoler ikke på
  * det (se SECURITY.md).
  */
-const IMPLEMENTER_DISALLOWED_TOOLS = [
+export const IMPLEMENTER_DISALLOWED_TOOLS = [
   'Bash(git push *)',
   'Bash(git push)',
   'Bash(git config *)',

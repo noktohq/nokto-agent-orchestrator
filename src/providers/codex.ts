@@ -7,14 +7,15 @@ import type { OrchestratorConfig } from '../config.js';
 
 /**
  * Codex-provider — spawner den ekte `codex` CLI-en når den er installert.
- * Flagg er hentet fra offisiell OpenAI-dokumentasjon (developers.openai.com/codex),
- * IKKE gjettet — men de er ikke empirisk verifisert i dette repoets miljø siden
- * `codex` ikke er installert her (bekreftet av doctor()). Dersom faktisk
- * flaggoppførsel avviker fra dokumentasjonen, feiler kallet synlig (ikke-null
- * exitkode eller tom output) i stedet for å late som suksess.
  *
- *   codex exec "<prompt>" -C <worktree> -s <read-only|workspace-write>
- *              -a never [-m <model>] --json -o <output-file>
+ *   codex -a never exec -C <worktree> -s <read-only|workspace-write>
+ *         --json -o <output-file> [-m <model>] -- "<prompt>"
+ *
+ * Argumentrekkefølgen er kontrakttestet mot codex-cli (se cliVersions.ts og
+ * tests/contract/cli-contract.test.ts). `-a/--ask-for-approval` er en global flagg og
+ * MÅ stå før `exec`: etter `exec` avviser CLI-en hele kallet med exit 2 ("unexpected
+ * argument '-a' found"). Prompten står sist, etter `--`, så tekst som starter med `-`
+ * aldri tolkes som en flagg.
  *
  * `-a never` er valgt eksplisitt fremfor "untrusted"/"on-request": orkestratoren
  * kjører uten menneske til stede, og disse modiene kan eskalere til et
@@ -40,6 +41,30 @@ export interface CodexOutcome {
   exitCode: number | null;
 }
 
+/** Bygger argv for `codex exec`. Eksportert for kontrakttesten mot ekte CLI. */
+export function buildCodexArgv(
+  prompt: string,
+  config: Pick<OrchestratorConfig, 'codexBin' | 'codexModel'>,
+  opts: { cwd: string; sandbox: 'read-only' | 'workspace-write'; outputFile: string }
+): string[] {
+  const argv: string[] = [
+    config.codexBin,
+    '-a',
+    'never',
+    'exec',
+    '-C',
+    opts.cwd,
+    '-s',
+    opts.sandbox,
+    '--json',
+    '-o',
+    opts.outputFile,
+  ];
+  if (config.codexModel) argv.push('-m', config.codexModel);
+  argv.push('--', prompt);
+  return argv;
+}
+
 export async function runCodex(
   prompt: string,
   config: OrchestratorConfig,
@@ -50,21 +75,11 @@ export async function runCodex(
 
   try {
     const sandbox = opts.sandboxOverride ?? config.codexSandbox;
-    const argv: string[] = [
-      config.codexBin,
-      'exec',
-      prompt,
-      '-C',
-      opts.cwd,
-      '-s',
-      sandbox,
-      '-a',
-      'never',
-      '--json',
-      '-o',
-      outputFile,
-    ];
-    if (config.codexModel) argv.push('-m', config.codexModel);
+    // loadConfig() avviser danger-full-access; dette er et ekstra lag for kode som bygger config selv.
+    if (sandbox !== 'read-only' && sandbox !== 'workspace-write') {
+      throw new Error(`Codex-sandbox "${sandbox}" er ikke tillatt av orkestratoren.`);
+    }
+    const argv = buildCodexArgv(prompt, config, { cwd: opts.cwd, sandbox, outputFile });
 
     const res = await runCommand(argv, {
       cwd: opts.cwd,
