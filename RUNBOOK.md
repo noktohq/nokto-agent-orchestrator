@@ -6,27 +6,63 @@
 
 ```bash
 nokto-agent doctor
+nokto-agent doctor --base-branch main
 ```
 
-Reports the actual (not assumed) availability of `claude`, `codex`, and GitHub access (`gh` CLI or `GITHUB_TOKEN`). Run this first for any unexpected failure — most operational problems are a missing or misconfigured provider, not a bug in the orchestrator.
+`doctor` reports the actual (not assumed) availability of `claude`, `codex`, and GitHub access (`gh` CLI or `GITHUB_TOKEN`). For `claude` and `codex` it also reports whether the installed version is the contract-tested one. Run this first for any unexpected failure — most operational problems are a missing or misconfigured provider, not a bug in the orchestrator.
+
+GitHub is reported as available when only the `gh` CLI is installed, but pull-request creation and the base-branch check need `GITHUB_TOKEN`. `--base-branch` checks the branch protection and exits with code 1 when it does not meet the requirements.
 
 ```bash
 nokto-agent status                 # all stored tasks and their phase
 nokto-agent status --task-id <id>  # full history: every attempt, review, failure reason
 ```
 
+## Base-branch protection
+
+`run` and `resume` stop before planning unless the base branch requires a pull request with at least one approval and blocks force-push. To meet the requirement on GitHub:
+
+1. Settings → Rules → Rulesets → New branch ruleset.
+2. Enforcement status: Active. Target: the base branch (for example the default branch).
+3. Enable "Require a pull request before merging" with at least 1 required approval.
+4. Enable "Block force pushes".
+5. Do not add the owner of `GITHUB_TOKEN` to the bypass list.
+6. Verify with `nokto-agent doctor --base-branch main`.
+
+Classic branch protection with the same settings is also accepted. Reading it requires Administration: read on the token; rulesets only need read access to the repository.
+
+`--allow-unprotected-base` (MCP: `allowUnprotectedBase`) runs anyway. The override is written to the audit log as `base_protection_overridden`, with the problems that were found.
+
 ## Common failures
 
-| Symptom                                                 | Likely cause                                                                                          | Action                                                                                       |
-| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `doctor` shows `claude`/`codex` as `available: false`   | CLI not installed, or not on `PATH`                                                                   | Install the CLI, or set `AGENT_CLAUDE_BIN`/`AGENT_CODEX_BIN` to the full path                |
-| `NoImplementerAvailableError`                           | No provider in the contract's `allowedImplementers` is available                                      | Run `doctor`, install the missing CLI, or adjust `allowedImplementers`                       |
-| `phase: "failed"` right after planning                  | Plan rejected by static checks or LLM validation                                                      | See `attempts[0].planValidation.reasons` in `status` output                                  |
-| `phase: "completed"` but `prUrl: null`                  | `GITHUB_TOKEN` missing, or PR creation failed (see audit log)                                         | Set `GITHUB_TOKEN`, run `nokto-agent resume --task-id <id>`                                  |
-| `SecretsInDiffError` (audit log: `pr_creation_skipped`) | The diff matched a secret pattern                                                                     | See `audit/<id>.jsonl`, remove the secret from the branch manually — never override the scan |
-| `CommandNotAllowedError` during verification            | A command in `testRequirements.commands` uses a non-allowlisted binary or a destructive git operation | Use only binaries from `ALLOWED_BINARIES` in `src/security/allowlist.ts`                     |
-| `WorktreeError: ... already exists`                     | A previous run crashed mid-attempt and left a worktree behind                                         | `git worktree list`, `git worktree remove --force <path>`, `git worktree prune`              |
-| Task stuck in `retry_pending`                           | No process has called `resume` after the interrupted run                                              | `nokto-agent resume --task-id <id>`                                                          |
+| Symptom                                                 | Likely cause                                                                                          | Action                                                                                                                                                                                                                                 |
+| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `doctor` shows `claude`/`codex` as `available: false`   | CLI not installed, or not on `PATH`                                                                   | Install the CLI, or set `AGENT_CLAUDE_BIN`/`AGENT_CODEX_BIN` to the full path                                                                                                                                                          |
+| `doctor` warns that the version is not contract-tested  | The installed CLI differs from `src/providers/cliVersions.ts`                                         | Run `NOKTO_CLI_CONTRACT=1 pnpm exec vitest run tests/contract`. If it passes, update the pinned version                                                                                                                                |
+| `Basegrenen "<b>" er ikke tilstrekkelig beskyttet`      | No ruleset or branch protection, `GITHUB_TOKEN` missing, or the protection cannot be read             | See [Base-branch protection](#base-branch-protection)                                                                                                                                                                                  |
+| `Oppgave "<id>" kjøres allerede`                        | Another process holds the task lock (`<stateDir>/<id>.lock`)                                          | Wait for it to finish. A lock left by a dead process on the same host is taken over automatically. Remove the file only when the process is gone                                                                                       |
+| `Oppgave "<id>" har allerede lagret status`             | `run` was started for an id that already has state                                                    | Use `resume --task-id <id>`, or give the contract a new id                                                                                                                                                                             |
+| `Statusfilen for "<id>" ...` (corrupt state)            | The state file is not valid JSON, has the wrong shape, or belongs to another id                       | Inspect `<stateDir>/<id>.json`. The orchestrator does not repair it                                                                                                                                                                    |
+| `NoImplementerAvailableError`                           | No provider in the contract's `allowedImplementers` is available                                      | Run `doctor`, install the missing CLI, or adjust `allowedImplementers`                                                                                                                                                                 |
+| `phase: "failed"` right after planning                  | Plan rejected by static checks or LLM validation                                                      | See `attempts[0].planValidation.reasons` in `status` output                                                                                                                                                                            |
+| `phase: "completed"` but `prUrl: null`                  | PR creation was skipped; the reason is in the `pr_creation_skipped` event in `audit/<id>.jsonl`       | `resume` does not retry it, because `completed` is a terminal phase. If the reason is a secret finding, never push the branch. Otherwise push `agent/<id>-<attempt>` and open the PR by hand, or run the contract again under a new id |
+| `SecretsInDiffError` (audit log: `pr_creation_skipped`) | The diff matched a secret pattern                                                                     | See `audit/<id>.jsonl`, remove the secret from the branch manually — never override the scan                                                                                                                                           |
+| `CommandNotAllowedError` during verification            | A command in `testRequirements.commands` uses a non-allowlisted binary or a destructive git operation | Use only binaries from `ALLOWED_BINARIES` in `src/security/allowlist.ts`                                                                                                                                                               |
+| `WorktreeError: ... already exists`                     | A previous run crashed mid-attempt and left a worktree behind                                         | `git worktree list`, `git worktree remove --force <path>`, `git worktree prune`                                                                                                                                                        |
+| Task stuck in `retry_pending`                           | No process has called `resume` after the interrupted run                                              | `nokto-agent resume --task-id <id>`                                                                                                                                                                                                    |
+
+## Resume
+
+`resume` reuses the approved plan and starts the next implementation attempt. It does not continue from the step where the run stopped:
+
+- The interrupted attempt counts as used. With `maxRetries: 0`, a resumed task fails at once.
+- The worktree of the interrupted attempt is not removed. Remove it with `git worktree remove --force <path>`.
+- A task in `completed`, `failed`, `cancelled` or `pr_created` is returned unchanged.
+- `resume` takes the task lock and checks the base branch, like `run`. Dry-run cannot be resumed.
+
+## Dry-run
+
+`dry-run` stores its state in `<stateDir>/dry-run/` and its audit log in `<auditDir>/dry-run/`. It never overwrites the state of a real run with the same id, and it does not check the base branch. It holds the same task lock as a real run, so a dry-run and a real run of one id never overlap.
 
 ## Cancellation
 
@@ -34,27 +70,28 @@ nokto-agent status --task-id <id>  # full history: every attempt, review, failur
 nokto-agent cancel --task-id <id>
 ```
 
-Sets `cancelled: true` on the stored state. A running task checks the flag between each step (before every attempt, before review, before secondary review, before verification) and stops with `phase: "cancelled"`. The CLI is not a daemon — cancellation only reaches a run that is actively polling the same `AGENT_ORCH_STATE_DIR` from another process.
+Sets `cancelled: true` on the stored state. A running task checks the flag between each step (before every attempt, before review, before secondary review, before verification) and stops with `phase: "cancelled"`. A step that is already running (an implementer or reviewer call) is not interrupted; cancellation takes effect when it returns. The CLI is not a daemon — cancellation only reaches a run that is actively polling the same `AGENT_ORCH_STATE_DIR` from another process.
 
 ## Cleanup
 
 Runtime data lives outside git (`.gitignore`):
 
 ```bash
-rm -rf .state      # stored task state
-rm -rf audit       # JSONL audit logs
+rm -rf .state      # stored task state, task locks and .state/dry-run
+rm -rf audit       # JSONL audit logs, including audit/dry-run
 rm -rf .worktrees  # git worktrees — prefer "git worktree remove" over rm where possible
 ```
 
-Use `git worktree remove --force <path>` from the repo root instead of a raw `rm -rf` on a worktree directory — it keeps git's internal worktree registry consistent.
+Use `git worktree remove --force <path>` from the repo root instead of a raw `rm -rf` on a worktree directory — it keeps git's internal worktree registry consistent. Do not delete `.state` while a run is active: it holds the task locks.
 
 ## Cost
 
-Every `claude -p` call (planning, validation, review) and every `codex exec` call (implementation, secondary review) is a real, paid API call. Set `AGENT_CLAUDE_MAX_BUDGET_USD` to limit cost per Claude call. `constraints.maxRetries` and `constraints.timeoutMinutes` in the task contract limit the total number of calls and the maximum runtime per task.
+Every `claude -p` call (planning, validation, review) and every `codex exec` call (implementation, secondary review) is a real, paid API call. `AGENT_CLAUDE_MAX_BUDGET_USD` limits each Claude call; the total cost of a task is not limited. `constraints.maxRetries` limits the number of implementation attempts. Each provider call has its own timeout (`AGENT_CLAUDE_TIMEOUT_SEC`, `AGENT_CODEX_TIMEOUT_SEC`, `AGENT_GEMINI_TIMEOUT_SEC`); at timeout the whole process group is killed. `constraints.timeoutMinutes` is used only as the timeout per verification command; the total runtime of a task is not enforced. Cost per call is not yet stored in the state or the audit log.
 
 ## Incident handling
 
 1. **A run stops unexpectedly** — check `status --task-id <id>` for the last `failureReason`, and `audit/<id>.jsonl` for the full timestamped event history (secrets redacted).
-2. **Suspected out-of-scope change** — the failed attempt's worktree has already been removed; check `git branch --list 'agent/*'` for remaining branches and `git log <branch> --stat` to see exactly what was committed before it was discarded.
+2. **Suspected out-of-scope change** — at a scope violation the worktree and the local agent branch are both deleted, and nothing is pushed. The `scope_violation` events in `audit/<id>.jsonl` list the violating paths and rules. The commits remain unreachable objects until `git gc` prunes them; `git fsck --unreachable --no-reflogs` can usually find them.
 3. **A PR was opened with unwanted content** — close it on GitHub. The orchestrator never pushes to `main` and never merges, so this is always reversible without touching the main branch.
-4. **Rolling back the orchestrator itself** — it never writes outside its own worktrees during a run; `git revert` of the commit that introduced it is safe.
+4. **A run used `--allow-unprotected-base`** — the `base_protection_overridden` event records that the run went without protection and what was missing. Activate the ruleset before the next run.
+5. **Rolling back the orchestrator itself** — it never writes outside its own worktrees, state and audit directories during a run; `git revert` of the commit that introduced it is safe.

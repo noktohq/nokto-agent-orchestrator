@@ -1,6 +1,12 @@
 import { z } from 'zod';
 
 /**
+ * Gyldig oppgave-id: lowercase kebab-case, 2–63 tegn. Brukes både i kontrakten og i
+ * TaskStore, så en id aldri kan inneholde `/`, `..` eller annet som rømmer statuskatalogen.
+ */
+export const TASK_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,61}[a-z0-9]$/;
+
+/**
  * Oppgavekontrakt — enkelt kilde til sannhet for hva en agent-kjøring skal gjøre.
  * Lastes fra YAML (tasks/*.yaml) og valideres strengt før noe kjøres.
  *
@@ -10,10 +16,7 @@ import { z } from 'zod';
  * `.default({})` verdien uten å parse den, og standardene inni ville falt bort.
  */
 export const taskContractSchema = z.object({
-  id: z
-    .string()
-    .min(1)
-    .regex(/^[a-z0-9][a-z0-9-]{0,61}[a-z0-9]$/, 'id må være lowercase kebab-case, 2-63 tegn'),
+  id: z.string().min(1).regex(TASK_ID_PATTERN, 'id må være lowercase kebab-case, 2-63 tegn'),
   title: z.string().min(1),
   goal: z.string().min(1),
   scope: z.object({
@@ -185,6 +188,57 @@ export interface TaskState {
   };
 }
 
+/**
+ * Skjema for lagret oppgavestatus (TaskStore.load). Strukturen orkestratoren styrer etter
+ * (kontrakt, fase, forsøk, flagg, låst base) valideres strengt. Innhold som kommer fra
+ * modellene (plan, gjennomgang) valideres bare på formen pipelinen leser, siden det
+ * historisk er lagret uten typekontroll. Ukjente felt beholdes (looseObject), så en
+ * lasting etterfulgt av lagring ikke mister data.
+ */
+const storedReviewSchema = z.looseObject({
+  reviewer: providerNameSchema,
+  approved: z.boolean(),
+  findings: z.array(z.unknown()),
+  raw: z.string(),
+});
+
+const storedAttemptSchema = z.looseObject({
+  attempt: z.number().int().positive(),
+  startedAt: z.string(),
+  finishedAt: z.string().nullable(),
+  worktreePath: z.string().nullable(),
+  branchName: z.string().nullable(),
+  plan: z
+    .looseObject({
+      summary: z.string(),
+      steps: z.array(z.unknown()),
+      risks: z.array(z.unknown()),
+      filesExpectedToChange: z.array(z.unknown()),
+    })
+    .nullable(),
+  planValidation: z
+    .looseObject({ approved: z.boolean(), reasons: z.array(z.unknown()) })
+    .nullable(),
+  review: storedReviewSchema.nullable(),
+  secondaryReview: storedReviewSchema.nullable(),
+  verify: z.looseObject({ passed: z.boolean(), commands: z.array(z.unknown()) }).nullable(),
+  failureReason: z.string().nullable(),
+});
+
+export const taskStateSchema = z.looseObject({
+  contract: taskContractSchema,
+  phase: taskPhaseSchema,
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  attempts: z.array(storedAttemptSchema),
+  prUrl: z.string().nullable(),
+  cancelled: z.boolean(),
+  dryRun: z.boolean(),
+  security: z
+    .looseObject({ baseSha: z.string().optional(), gitConfigDigest: z.string().optional() })
+    .optional(),
+});
+
 export interface ProviderInvocationResult {
   ok: boolean;
   exitCode: number | null;
@@ -202,4 +256,8 @@ export interface DoctorReport {
   available: boolean;
   version: string | null;
   detail: string;
+  /** Versjonen orkestratorens argv er kontrakttestet mot (kun claude/codex). */
+  testedVersion?: string;
+  /** true når installert versjon er lik testedVersion. */
+  versionTested?: boolean;
 }

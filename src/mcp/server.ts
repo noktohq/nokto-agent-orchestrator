@@ -10,14 +10,15 @@ import { reviewCode } from '../orchestrator/reviewer.js';
 import { runTask, resumeTask, cancelTask } from '../orchestrator/pipeline.js';
 import { TaskStore } from '../orchestrator/taskStore.js';
 import { loadTaskContract } from '../orchestrator/contractIo.js';
+import { checkBaseBranchProtection } from '../security/baseProtection.js';
 import type { TaskContract, TaskPlan } from '../types.js';
 
 /**
  * MCP stdio-server for multi-agent-orkestratoren. Eksponerer de samme 7
  * operasjonene som CLI-en, som MCP-verktøy, slik at Claude Code (eller en
  * annen MCP-klient) kan drive orkestratoren direkte. Deler config/state
- * med CLI-en (samme AGENT_ORCH_STATE_DIR) — kjøres uavhengig av og påvirker
- * ikke de eksisterende Eltempo-/Shopify-MCP-serverne i repoet.
+ * med CLI-en (samme AGENT_ORCH_STATE_DIR), inkludert låsing per oppgave, så CLI
+ * og MCP aldri kjører samme oppgave samtidig.
  */
 
 function textResult(value: unknown): { content: Array<{ type: 'text'; text: string }> } {
@@ -48,13 +49,23 @@ server.registerTool(
   {
     title: 'Doctor',
     description:
-      'Sjekker faktisk tilgjengelighet av claude-CLI, codex-CLI, GEMINI_API_KEY og gh-CLI/GITHUB_TOKEN. Gjetter aldri.',
-    inputSchema: {},
+      'Sjekker faktisk tilgjengelighet av claude-CLI, codex-CLI, GEMINI_API_KEY og gh-CLI/GITHUB_TOKEN. Gjetter aldri. Med baseBranch sjekkes også grenbeskyttelsen til basegrenen.',
+    inputSchema: {
+      baseBranch: z
+        .string()
+        .optional()
+        .describe('Basegren som skal ha PR-krav med godkjenning og blokkert force-push'),
+    },
   },
-  async () => {
+  async ({ baseBranch }) => {
     try {
       const config = loadConfig();
-      return textResult(await runDoctor(config));
+      const providers = await runDoctor(config);
+      if (!baseBranch) return textResult(providers);
+      return textResult({
+        providers,
+        baseBranchProtection: await checkBaseBranchProtection(config, baseBranch),
+      });
     } catch (err) {
       return errorResult(err);
     }
@@ -93,24 +104,27 @@ server.registerTool(
       dryRun: z
         .boolean()
         .optional()
-        .describe('Kjør kun plan/valider/worktree-oppsett, ingen implementering eller PR'),
+        .describe(
+          'Kjør kun plan/valider/worktree-oppsett, ingen implementering eller PR. Status lagres i eget dry-run-navnerom.'
+        ),
+      allowUnprotectedBase: z
+        .boolean()
+        .optional()
+        .describe(
+          'Kjør selv om basegrenen ikke er beskyttet (PR med godkjenning, ingen force-push). Auditeres.'
+        ),
     },
   },
-  async ({ taskFile, dryRun }) => {
+  async ({ taskFile, dryRun, allowUnprotectedBase }) => {
     try {
       const config = loadConfig();
       const contract = loadTaskContract(taskFile);
       const store = new TaskStore(config.stateDir);
-      if (store.exists(contract.id) && !dryRun) {
-        return errorResult(
-          new Error(`Oppgave "${contract.id}" finnes allerede. Bruk agent_resume_task.`)
-        );
-      }
-      const state = await runTask(
-        { config, store },
-        contract,
-        dryRun !== undefined ? { dryRun } : {}
-      );
+      // runTask avviser selv en id som allerede har status, og tar lås per oppgave.
+      const state = await runTask({ config, store }, contract, {
+        dryRun: dryRun === true,
+        allowUnprotectedBase: allowUnprotectedBase === true,
+      });
       return textResult(state);
     } catch (err) {
       return errorResult(err);
@@ -179,15 +193,27 @@ server.registerTool(
   {
     title: 'Resume task',
     description: 'Gjenopptar en tidligere avbrutt oppgave fra lagret status.',
-    inputSchema: { taskId: z.string().describe('Oppgave-id') },
+    inputSchema: {
+      taskId: z.string().describe('Oppgave-id'),
+      allowUnprotectedBase: z
+        .boolean()
+        .optional()
+        .describe(
+          'Kjør selv om basegrenen ikke er beskyttet (PR med godkjenning, ingen force-push). Auditeres.'
+        ),
+    },
   },
-  async ({ taskId }) => {
+  async ({ taskId, allowUnprotectedBase }) => {
     try {
       const config = loadConfig();
       const store = new TaskStore(config.stateDir);
       if (!store.exists(taskId))
         return errorResult(new Error(`Ingen lagret oppgave med id "${taskId}".`));
-      return textResult(await resumeTask({ config, store }, taskId));
+      return textResult(
+        await resumeTask({ config, store }, taskId, {
+          allowUnprotectedBase: allowUnprotectedBase === true,
+        })
+      );
     } catch (err) {
       return errorResult(err);
     }

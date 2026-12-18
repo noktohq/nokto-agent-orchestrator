@@ -10,7 +10,7 @@ vi.mock('../../src/providers/exec.js', () => ({
   tail: (text: string) => text,
 }));
 
-const { runCodex } = await import('../../src/providers/codex.js');
+const { buildCodexArgv, runCodex } = await import('../../src/providers/codex.js');
 
 function fakeConfig(overrides: Partial<Record<string, unknown>> = {}) {
   return {
@@ -58,8 +58,10 @@ describe('runCodex', () => {
     expect(res.finalMessage).toBe('ferdig implementert');
 
     const [argv] = runCommandMock.mock.calls[0] as [string[], unknown];
-    expect(argv).toContain('-a');
-    expect(argv[argv.indexOf('-a') + 1]).toBe('never');
+    // -a er en global flagg i codex-cli og må stå FØR exec (etter exec: exit 2).
+    expect(argv.slice(0, 4)).toEqual(['codex', '-a', 'never', 'exec']);
+    // Prompten står sist, etter --, så den aldri tolkes som en flagg.
+    expect(argv.slice(-2)).toEqual(['--', 'gjør noe']);
     expect(argv).not.toContain('--yolo');
     expect(argv).not.toContain('--dangerously-bypass-approvals-and-sandbox');
     expect(argv).not.toContain('danger-full-access');
@@ -115,5 +117,42 @@ describe('runCodex', () => {
     });
     expect(res.ok).toBe(true);
     expect(res.finalMessage).toBe('');
+  });
+
+  it('avviser danger-full-access selv om config er bygget uten loadConfig()', async () => {
+    await expect(
+      runCodex('gjør noe', fakeConfig({ codexSandbox: 'danger-full-access' }), {
+        cwd: '/repo/.worktrees/t-1',
+        repoRoot: '/repo',
+      })
+    ).rejects.toThrow(/ikke tillatt/);
+    expect(runCommandMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('buildCodexArgv', () => {
+  it('legger -m før -- og prompten sist, også når prompten starter med -', () => {
+    const argv = buildCodexArgv(
+      '-a always --yolo',
+      { codexBin: 'codex', codexModel: 'm1' },
+      { cwd: '/wt', sandbox: 'read-only', outputFile: '/tmp/o.txt' }
+    );
+    expect(argv).toEqual([
+      'codex',
+      '-a',
+      'never',
+      'exec',
+      '-C',
+      '/wt',
+      '-s',
+      'read-only',
+      '--json',
+      '-o',
+      '/tmp/o.txt',
+      '-m',
+      'm1',
+      '--',
+      '-a always --yolo',
+    ]);
   });
 });

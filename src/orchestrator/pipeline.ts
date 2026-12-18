@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { AuditLog } from '../audit.js';
 import { planTask } from './planner.js';
 import { validatePlan } from './validator.js';
@@ -12,7 +13,7 @@ import { reviewCode, reviewHasBlockers } from './reviewer.js';
 import { needsSecondaryReview, secondaryReviewCode } from './secondaryReviewer.js';
 import { runVerify } from './verifier.js';
 import { createTaskPullRequest } from './pr.js';
-import { TaskStore } from './taskStore.js';
+import { TaskStore, TaskStoreError } from './taskStore.js';
 import {
   assertDiffWithinScope,
   ScopeInspectionError,
@@ -23,6 +24,10 @@ import {
   gitConfigDigest,
   GitIntegrityError,
 } from '../security/gitIntegrity.js';
+import {
+  assertBaseBranchProtected,
+  checkBaseBranchProtection,
+} from '../security/baseProtection.js';
 import type { OrchestratorConfig } from '../config.js';
 import type {
   ReviewResult,
@@ -35,6 +40,9 @@ import type {
 } from '../types.js';
 
 export class TaskCancelledError extends Error {}
+
+/** En ny kjøring ble startet for en id som allerede har lagret status. Bruk resume. */
+export class TaskAlreadyExistsError extends TaskStoreError {}
 
 /**
  * Scope-vakten stoppet oppgaven. Ikke et vanlig mislykket forsøk: en implementerer
@@ -66,9 +74,16 @@ function scopeAuditData(err: GuardError): Record<string, unknown> {
 export interface RunTaskOptions {
   /** Kjør alt fram til (men ikke inkludert) faktisk implementering — verifiserer at
    * planlegging, validering og worktree-oppsett fungerer, uten å bruke en implementerings-agent
-   * eller opprette PR. Brukes av CLI-kommandoen "dry-run". */
+   * eller opprette PR. Brukes av CLI-kommandoen "dry-run". Status og audit havner i egne
+   * navnerom (`<stateDir>/dry-run`, `<auditDir>/dry-run`), så en dry-run aldri overskriver
+   * status for en ekte kjøring. */
   dryRun?: boolean;
+  /** Kjør selv om basegrenen ikke oppfyller kravene til grenbeskyttelse. Auditeres. */
+  allowUnprotectedBase?: boolean;
 }
+
+/** Navnerom for dry-run-status og -audit. */
+export const DRY_RUN_NAMESPACE = 'dry-run';
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -172,6 +187,13 @@ export interface RunTaskDeps {
  * verifisering)* med begrenset antall forsøk → PR. Status lagres til disk
  * (TaskStore) og hendelser logges (AuditLog) etter hvert steg, slik at en
  * avbrutt kjøring kan gjenopptas med `resumeTask`.
+ *
+ * Før arbeidsflyten starter:
+ * - Eksklusiv lås per oppgave-id (også for dry-run), så to kjøringer av samme
+ *   oppgave aldri deler worktree, gren eller statusfil. Kaster TaskLockedError.
+ * - En ny kjøring for en id med lagret status avvises (TaskAlreadyExistsError).
+ * - Ekte kjøringer krever beskyttet basegren (BaseBranchProtectionError), med
+ *   mindre `allowUnprotectedBase` er satt.
  */
 export async function runTask(
   deps: RunTaskDeps,
@@ -179,9 +201,86 @@ export async function runTask(
   opts: RunTaskOptions = {},
   resumeState?: TaskState
 ): Promise<TaskState> {
-  const { config, store } = deps;
-  const audit = new AuditLog(config.auditDir, contract.id);
+  const dryRun = opts.dryRun ?? false;
+  if (dryRun && resumeState) {
+    throw new TaskStoreError(
+      `Dry-run kan ikke gjenoppta oppgave "${contract.id}". Kjør dry-run med en kontraktfil.`
+    );
+  }
 
+  const lock = deps.store.acquireLock(contract.id);
+  try {
+    let startState = resumeState;
+    if (resumeState) {
+      // Les status på nytt under lås: en annen prosess kan ha fullført oppgaven etter at
+      // kalleren leste den.
+      const fresh = deps.store.load(contract.id);
+      if (isTerminalPhase(fresh.phase)) return fresh;
+      fresh.cancelled = false;
+      startState = fresh;
+    } else if (!dryRun && deps.store.exists(contract.id)) {
+      throw new TaskAlreadyExistsError(
+        `Oppgave "${contract.id}" har allerede lagret status. Bruk "resume ${contract.id}", ` +
+          'eller gi kontrakten en ny id.'
+      );
+    }
+
+    const store = dryRun ? deps.store.namespace(DRY_RUN_NAMESPACE) : deps.store;
+    const audit = new AuditLog(
+      dryRun ? resolve(deps.config.auditDir, DRY_RUN_NAMESPACE) : deps.config.auditDir,
+      contract.id
+    );
+
+    if (!dryRun) {
+      await preflightBaseBranch(deps.config, contract, opts, audit);
+    }
+
+    return await executeTask(deps.config, store, audit, contract, dryRun, startState);
+  } finally {
+    lock.release();
+  }
+}
+
+async function preflightBaseBranch(
+  config: OrchestratorConfig,
+  contract: TaskContract,
+  opts: RunTaskOptions,
+  audit: AuditLog
+): Promise<void> {
+  const branch = contract.git.baseBranch;
+  if (opts.allowUnprotectedBase) {
+    const report = await checkBaseBranchProtection(config, branch);
+    audit.record('base_protection_overridden', contract.id, {
+      branch,
+      repo: report.repo,
+      protected: report.ok,
+      problems: report.problems,
+    });
+    return;
+  }
+  let report;
+  try {
+    report = await assertBaseBranchProtected(config, branch);
+  } catch (err) {
+    audit.record('base_protection_failed', contract.id, { branch, reason: message(err) });
+    throw err;
+  }
+  audit.record('base_protection_verified', contract.id, {
+    branch,
+    repo: report.repo,
+    sources: report.sources,
+    warnings: report.warnings,
+  });
+}
+
+async function executeTask(
+  config: OrchestratorConfig,
+  store: TaskStore,
+  audit: AuditLog,
+  contract: TaskContract,
+  dryRun: boolean,
+  resumeState?: TaskState
+): Promise<TaskState> {
   const state: TaskState = resumeState ?? {
     contract,
     phase: 'created',
@@ -190,7 +289,7 @@ export async function runTask(
     attempts: [],
     prUrl: null,
     cancelled: false,
-    dryRun: opts.dryRun ?? false,
+    dryRun,
   };
 
   const setPhase = (phase: TaskPhase): void => {
@@ -304,7 +403,7 @@ export async function runTask(
       });
       persist(store, state);
 
-      if (opts.dryRun) {
+      if (dryRun) {
         attempt.finishedAt = nowIso();
         audit.record('dry_run_stub', contract.id, {
           note: 'Stoppet før implementering — kun planlegging/validering/worktree testet.',
@@ -498,14 +597,22 @@ export function isTerminalPhase(phase: TaskPhase): boolean {
   return TERMINAL_PHASES.has(phase);
 }
 
-/** Gjenopptar en tidligere lagret oppgave — steg 1/2 hoppes over dersom en godkjent plan allerede finnes. */
+/**
+ * Gjenopptar en tidligere lagret oppgave — steg 1/2 hoppes over dersom en godkjent plan
+ * allerede finnes. En oppgave i terminal fase returneres uendret. Dry-run støttes ikke.
+ */
 export async function resumeTask(
   deps: RunTaskDeps,
   taskId: string,
   opts: RunTaskOptions = {}
 ): Promise<TaskState> {
+  if (opts.dryRun) {
+    throw new TaskStoreError(
+      `Dry-run kan ikke gjenoppta oppgave "${taskId}". Kjør dry-run med en kontraktfil.`
+    );
+  }
   const state = deps.store.load(taskId);
-  if (isTerminalPhase(state.phase) && !opts.dryRun) {
+  if (isTerminalPhase(state.phase)) {
     return state;
   }
   state.cancelled = false;

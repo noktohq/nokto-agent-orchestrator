@@ -49,6 +49,41 @@ jobs:
       - name: Build
         run: pnpm run build
 
+  cli-contract:
+    name: CLI contract (claude, codex)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      # Versions come from src/providers/cliVersions.ts (built to dist/ by `prepare`).
+      - name: Install the contract-tested agent CLIs
+        run: |
+          read -r CLAUDE_VERSION CODEX_VERSION < <(node --input-type=module -e \
+            "const m = await import('./dist/providers/cliVersions.js'); console.log(m.TESTED_CLI_VERSIONS.claude, m.TESTED_CLI_VERSIONS.codex)")
+          npm install -g --no-audit --no-fund \
+            "@anthropic-ai/claude-code@${CLAUDE_VERSION}" "@openai/codex@${CODEX_VERSION}"
+          claude --version
+          codex --version
+
+      # Runs the orchestrator's real argv against the real CLIs. No credentials are passed:
+      # codex stops at "Not logged in", claude talks to a local 401 stub. No paid calls.
+      - name: CLI contract test
+        run: pnpm exec vitest run tests/contract
+        env:
+          NOKTO_CLI_CONTRACT: '1'
+
   security:
     name: Vulnerability audit and secret scanning
     runs-on: ubuntu-latest

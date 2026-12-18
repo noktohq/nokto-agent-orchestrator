@@ -20,13 +20,13 @@ The system is built and used in production by [Nokto](https://nokto.no). Missing
    A separate Git worktree is created from a new branch using the naming format `agent/<id>-<attempt>`. Agents never work directly in the main working copy.
 
 4. **Implementation**
-   Codex is the primary implementer, with Claude as the fallback. Permitted implementation agents are controlled by `allowedImplementers` in the task contract.
+   Codex is the primary implementer. Claude is used when the Codex CLI is not installed; a Codex run that fails is not retried with Claude. Permitted implementation agents are controlled by `allowedImplementers` in the task contract.
 
 5. **Code review**
    The diff is reviewed independently by the first available provider in the task's `reviewers` list — Claude by default, with Gemini (through the Google GenAI SDK) as fallback when the Claude CLI is unavailable. The reviewer receives access only to the change itself, not the implementer's own summary.
 
 6. **Secondary review**
-   An additional review is performed when Claude implemented the change, or when the primary review identified material findings. The provider is the first available in `secondaryReviewers` — Codex in a read-only sandbox by default, with Gemini as fallback when the Codex CLI is not installed.
+   An additional review is performed when Claude implemented the change, or when the primary review identified material findings. The provider is the first available in `secondaryReviewers` — Codex in a read-only sandbox by default, with Gemini as fallback when the Codex CLI is not installed. If no secondary provider is available, the pull request is still created. This is a known gap (A1 in `tests/orchestrator/knownGaps.test.ts`).
 
 7. **Verification**
    The commands in `testRequirements.commands` are executed in the worktree through an explicit command allowlist.
@@ -40,7 +40,11 @@ The system is built and used in production by [Nokto](https://nokto.no). Missing
 10. **Pull request**
     The diff is scanned for secrets, pushed, and opened as a pull request with a complete report containing the implementation plan, review findings, and verification results. The change must be merged by a human.
 
-State is stored atomically after each step. An interrupted run can therefore resume from the exact last completed step.
+State is stored atomically after each step and validated against a schema when it is loaded. `resume` reuses an approved plan and starts a new implementation attempt. It does not continue from the exact step where the run stopped, and the worktree of the interrupted attempt is not removed automatically (see [RUNBOOK.md](RUNBOOK.md)).
+
+Each task id holds an exclusive lock while it runs, so the CLI and the MCP server never run the same task at the same time. A new `run` for a task id that already has stored state is rejected; use `resume`.
+
+Before a real run, the base branch must require a pull request with at least one approval and must block force-push. The check reads GitHub rulesets and classic branch protection and fails closed when the protection cannot be read.
 
 All events are stored in an append-only JSONL audit log. Secrets are redacted before they are written to the log.
 
@@ -49,19 +53,24 @@ All events are stored in an append-only JSONL audit log. Secrets are redacted be
 See [SECURITY.md](SECURITY.md) for the reporting channel and known
 limitations, and for how the scope and push guards work.
 
-| Control                                                | Protection                                                                                                                                                     |
-| ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Argument-based process execution without `shell: true` | Prevents command injection structurally, without relying on text sanitization                                                                                  |
-| Binary allowlist                                       | Restricts which tools agents can execute                                                                                                                       |
-| Git subcommand rules                                   | Blocks destructive or high-risk Git operations                                                                                                                 |
-| Force-push blocking                                    | Rejects `--force` and `--force-with-lease`                                                                                                                     |
-| Main branch protection                                 | Pushes only reach explicit branches under the agent prefix; `main`, `master`, `baseBranch` and `origin/HEAD` are blocked                                       |
-| Scope guard on the actual diff                         | Changed, deleted, renamed and untracked files, and every commit on its own, are checked against `allowedPaths`/`disallowedPaths` before review and before push |
-| Worktree requirement                                   | Rejects mutating Git operations outside an isolated worktree                                                                                                   |
-| Secret scanning                                        | Scans plans and diffs and blocks pull-request creation when secrets are detected                                                                               |
-| Audit-log redaction                                    | Removes secrets before events are stored                                                                                                                       |
-| Sandbox hard block                                     | Rejects the Codex `danger-full-access` configuration during loading, regardless of environment variables                                                       |
-| Runtime environment verification                       | `doctor` checks the actual binaries and never assumes that a provider or dependency is available                                                               |
+| Control                                                | Protection                                                                                                                                                                                                                                            |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Argument-based process execution without `shell: true` | Prevents command injection structurally, without relying on text sanitization                                                                                                                                                                         |
+| Binary allowlist                                       | Restricts the binaries the orchestrator itself runs (verification commands and Git). It does not restrict the agents, which run with their own tool permissions. `node`, `npx` and `python3` are allowed, so it is not a sandbox                      |
+| Git subcommand rules                                   | Blocks destructive or high-risk Git operations                                                                                                                                                                                                        |
+| Force-push blocking                                    | Rejects `--force` and `--force-with-lease`                                                                                                                                                                                                            |
+| Main branch protection                                 | Pushes only reach explicit branches under the agent prefix; `main`, `master`, `baseBranch` and `origin/HEAD` are blocked                                                                                                                              |
+| Base-branch preflight                                  | `run` and `resume` stop unless the base branch requires a pull request with at least one approval and blocks force-push. A missing token or unreadable protection fails closed. `--allow-unprotected-base` overrides and is recorded in the audit log |
+| Scope guard on the actual diff                         | Changed, deleted, renamed and untracked files, and every commit on its own, are checked against `allowedPaths`/`disallowedPaths` before review and before push                                                                                        |
+| Worktree requirement                                   | Rejects mutating Git operations outside an isolated worktree                                                                                                                                                                                          |
+| Secret scanning                                        | Scans plans and diffs and blocks pull-request creation when secrets are detected. Coverage is limited: 2 of the 11 secret formats in `tests/security/knownGaps.test.ts` are detected                                                                  |
+| Audit-log redaction                                    | Removes secrets before events are stored                                                                                                                                                                                                              |
+| Sandbox hard block                                     | Rejects the Codex `danger-full-access` configuration during loading, regardless of environment variables                                                                                                                                              |
+| Runtime environment verification                       | `doctor` checks the actual binaries and never assumes that a provider or dependency is available. It also reports whether the installed `claude` and `codex` versions are the contract-tested ones                                                    |
+| Process control                                        | Claude, Codex and verification commands run in their own process group. A timeout sends SIGTERM to the group, then SIGKILL after 5 seconds, so child processes do not survive                                                                         |
+| Task state integrity                                   | Task ids are validated before they become file paths, stored state is schema-validated, one lock per task, and dry-run writes to a separate namespace                                                                                                 |
+
+Known gaps are written as expected-failing tests (`it.fails`) in `tests/security/knownGaps.test.ts` and `tests/orchestrator/knownGaps.test.ts`. Each test names the finding and the roadmap item that closes it. When a gap is closed, its test starts failing and must be moved to a regular test.
 
 The following Git operations are always blocked:
 
@@ -96,7 +105,7 @@ pytest
 - [`claude` CLI](https://docs.claude.com/claude-code), installed and authenticated for planning and code review
 - [`codex` CLI](https://developers.openai.com/codex), installed for implementation and secondary review
 - `GEMINI_API_KEY` if Google Gemini should be available for code review and secondary review — called directly through the official [Google GenAI SDK](https://github.com/googleapis/js-genai) (`@google/genai`), with the model configurable through `GEMINI_MODEL` (default `gemini-3.5-flash`)
-- `GITHUB_TOKEN` if the orchestrator should create pull requests automatically
+- `GITHUB_TOKEN` for `run` and `resume`: it is used to verify the base-branch protection (read access to the repository; classic branch protection also needs Administration: read) and to create pull requests. Without it, `run` stops unless `--allow-unprotected-base` is given
 
 Codex is optional. Claude can be used as the only implementer by specifying:
 
@@ -162,9 +171,11 @@ The repository is public on GitHub. The `"private": true` setting in `package.js
 
 ```bash
 nokto-agent doctor
+nokto-agent doctor --base-branch main
 nokto-agent plan --task tasks/example.yaml
 nokto-agent dry-run --task tasks/example.yaml
 nokto-agent run --task tasks/example.yaml
+nokto-agent run --task tasks/example.yaml --allow-unprotected-base
 nokto-agent status
 nokto-agent status --task-id <id>
 nokto-agent resume --task-id <id>
@@ -175,18 +186,19 @@ nokto-agent verify --task <file> --worktree <dir>
 
 The commands are used as follows:
 
-| Command                 | Purpose                                                                                  |
-| ----------------------- | ---------------------------------------------------------------------------------------- |
-| `doctor`                | Checks which providers and binaries are available                                        |
-| `plan`                  | Creates an implementation plan without modifying files                                   |
-| `dry-run`               | Plans, validates, and creates a worktree without implementation or pull-request creation |
-| `run`                   | Runs the complete delivery workflow                                                      |
-| `status`                | Displays all stored tasks                                                                |
-| `status --task-id <id>` | Displays the complete history of one task                                                |
-| `resume`                | Resumes an interrupted task                                                              |
-| `cancel`                | Cancels an active task                                                                   |
-| `review`                | Performs a standalone code review                                                        |
-| `verify`                | Performs standalone verification                                                         |
+| Command                         | Purpose                                                                                                                                                                   |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `doctor`                        | Checks which providers and binaries are available                                                                                                                         |
+| `doctor --base-branch <branch>` | Also checks the base branch protection; exits with code 1 when it does not meet the requirements                                                                          |
+| `plan`                          | Creates an implementation plan without modifying files                                                                                                                    |
+| `dry-run`                       | Plans, validates, and creates a worktree without implementation or pull-request creation. State goes to `<stateDir>/dry-run` and never overwrites the state of a real run |
+| `run`                           | Runs the complete delivery workflow. `--allow-unprotected-base` skips the base-branch requirement and is audited                                                          |
+| `status`                        | Displays all stored tasks                                                                                                                                                 |
+| `status --task-id <id>`         | Displays the complete history of one task                                                                                                                                 |
+| `resume`                        | Resumes an interrupted task                                                                                                                                               |
+| `cancel`                        | Cancels an active task                                                                                                                                                    |
+| `review`                        | Performs a standalone code review                                                                                                                                         |
+| `verify`                        | Performs standalone verification                                                                                                                                          |
 
 Run the CLI directly from the source code during development:
 
@@ -208,6 +220,8 @@ agent_resume_task
 agent_cancel_task
 ```
 
+`agent_run_task` and `agent_resume_task` accept `allowUnprotectedBase`, and `agent_doctor` accepts `baseBranch`, with the same meaning as the CLI flags.
+
 Start the built MCP server with:
 
 ```bash
@@ -226,19 +240,19 @@ Tasks are defined as YAML or JSON files and validated against a strict Zod schem
 
 See `tasks/example.yaml` for a complete example.
 
-| Field                             | Purpose                                                                   |
-| --------------------------------- | ------------------------------------------------------------------------- |
-| `scope.allowedPaths`              | Glob patterns for files and directories agents are permitted to modify    |
-| `scope.disallowedPaths`           | Glob patterns for files and directories that are always blocked           |
-| `acceptanceCriteria`              | Requirements used to evaluate the implementation plan, review, and result |
-| `testRequirements.commands`       | Commands executed through the allowlist during verification               |
-| `constraints.maxRetries`          | Maximum number of correction attempts                                     |
-| `constraints.timeoutMinutes`      | Maximum runtime for the task                                              |
-| `constraints.allowedImplementers` | Implementation agents that may be used                                    |
-| `constraints.reviewers`           | Review providers in order of preference (`claude`, `gemini`)              |
-| `constraints.secondaryReviewers`  | Secondary-review providers in order of preference (`codex`, `gemini`)     |
-| `git.baseBranch`                  | Branch from which the worktree is created                                 |
-| `git.branchPrefix`                | Prefix used for task branches                                             |
+| Field                             | Purpose                                                                    |
+| --------------------------------- | -------------------------------------------------------------------------- |
+| `scope.allowedPaths`              | Glob patterns for files and directories agents are permitted to modify     |
+| `scope.disallowedPaths`           | Glob patterns for files and directories that are always blocked            |
+| `acceptanceCriteria`              | Requirements used to evaluate the implementation plan, review, and result  |
+| `testRequirements.commands`       | Commands executed through the allowlist during verification                |
+| `constraints.maxRetries`          | Maximum number of correction attempts                                      |
+| `constraints.timeoutMinutes`      | Currently used only as the timeout per verification command (minimum 60 s) |
+| `constraints.allowedImplementers` | Implementation agents that may be used                                     |
+| `constraints.reviewers`           | Review providers in order of preference (`claude`, `gemini`)               |
+| `constraints.secondaryReviewers`  | Secondary-review providers in order of preference (`codex`, `gemini`)      |
+| `git.baseBranch`                  | Branch from which the worktree is created                                  |
+| `git.branchPrefix`                | Prefix used for task branches                                              |
 
 Plans outside the permitted scope are rejected. The same path policy is enforced on the implementer's actual diff after every attempt and again right before push; a breach fails the task and nothing is pushed.
 
@@ -260,7 +274,7 @@ Run the complete validation chain:
 pnpm run lint && pnpm run format:check && pnpm run typecheck && pnpm run test && pnpm run build
 ```
 
-The project has 95 tests.
+The suite has 303 tests in 27 files: 251 pass, 43 are expected failures that document known gaps (`it.fails`), and 9 are skipped because they need real provider binaries or paid calls.
 
 The worktree-isolation and verification tests use real Git repositories in temporary directories, not mocks.
 
@@ -272,23 +286,33 @@ A real integration test against `claude -p` is available through explicit opt-in
 RUN_LIVE_PROVIDER_TESTS=1
 ```
 
+The CLI contract test runs the orchestrator's exact argv against the installed `claude` and `codex` binaries. It makes no paid calls: Claude is pointed at a local stub server and Codex stops at authentication. Argument errors fail the test.
+
+```bash
+NOKTO_CLI_CONTRACT=1 pnpm exec vitest run tests/contract
+```
+
+The tested versions are pinned in `src/providers/cliVersions.ts` (claude 2.1.352, codex 0.179.0). `doctor` warns when the installed version differs.
+
 ## Evidence
 
 Directly observed by running the commands below against this repository:
 
-| Check                                  | Result                                                    |
-| -------------------------------------- | --------------------------------------------------------- |
-| `pnpm run lint`                        | Clean (ESLint)                                            |
-| `pnpm run format:check`                | Clean (Prettier)                                          |
-| `pnpm run typecheck`                   | Clean (`tsc --noEmit`)                                    |
-| `pnpm run test`                        | 95 passed, 1 skipped (16 test files)                      |
-| `pnpm run build`                       | Succeeds                                                  |
-| `pnpm audit --prod --audit-level=high` | No known vulnerabilities (see [SECURITY.md](SECURITY.md)) |
+| Check                                             | Result                                                      |
+| ------------------------------------------------- | ----------------------------------------------------------- |
+| `pnpm run lint`                                   | Clean (ESLint)                                              |
+| `pnpm run format:check`                           | Clean (Prettier)                                            |
+| `pnpm run typecheck`                              | Clean (`tsc --noEmit`)                                      |
+| `pnpm run test`                                   | 251 passed, 43 expected failures, 9 skipped (27 test files) |
+| CLI contract test (claude 2.1.352, codex 0.179.0) | 8 passed                                                    |
+| `pnpm run build`                                  | Succeeds                                                    |
+| `pnpm audit --prod --audit-level=high`            | No known vulnerabilities (see [SECURITY.md](SECURITY.md))   |
 
-CI (`.github/workflows/ci.yml`) runs two jobs on every push to `main` and
-every pull request: `validate` (lint, format check, typecheck, test, build)
-and `security` (`pnpm audit --prod --audit-level=high`, then `gitleaks`
-secret scanning over the diff).
+CI (`.github/workflows/ci.yml`) runs three jobs on every push to `main` and
+every pull request: `validate` (lint, format check, typecheck, test, build),
+`cli-contract` (installs the pinned `claude` and `codex` versions and runs the
+CLI contract test) and `security` (`pnpm audit --prod --audit-level=high`, then
+`gitleaks` secret scanning over the diff).
 
 ## Reproducible testing
 
@@ -317,7 +341,7 @@ Each provider is reported independently and the orchestrator only uses what `doc
 
 - The minimum for `run` is the `claude` CLI: it covers planning, implementation, and primary review on its own.
 - With `claude` plus `GEMINI_API_KEY`, Gemini performs the secondary review that would otherwise require the `codex` CLI.
-- Without `GITHUB_TOKEN`, the run completes with phase `completed` instead of `pr_created` — pull-request creation is skipped, never simulated.
+- `run` needs `GITHUB_TOKEN` to verify the base-branch protection. Without a token, `run` stops before planning. With `--allow-unprotected-base`, the run continues, pull-request creation is skipped (never simulated), and the run ends in phase `completed` instead of `pr_created`.
 
 ```bash
 export GEMINI_API_KEY=...              # from Google AI Studio — never commit it
@@ -339,11 +363,12 @@ Every call to `claude -p`, `codex exec`, and the Gemini API is a real invocation
 
 The following settings limit resource usage:
 
-- `AGENT_CLAUDE_MAX_BUDGET_USD` limits the cost per Claude invocation
-- `constraints.maxRetries` limits the number of implementation attempts
-- `constraints.timeoutMinutes` limits the runtime of each task
+- `AGENT_CLAUDE_MAX_BUDGET_USD` is passed to `claude --max-budget-usd` and limits each Claude invocation. The total cost of a task is not limited.
+- `constraints.maxRetries` limits the number of implementation attempts.
+- `AGENT_CLAUDE_TIMEOUT_SEC` (default 900), `AGENT_CODEX_TIMEOUT_SEC` (default 1800) and `AGENT_GEMINI_TIMEOUT_SEC` (default 600) limit each provider call.
+- `constraints.timeoutMinutes` is currently used only as the timeout for each verification command (minimum 60 seconds). The total runtime of a task is not enforced.
 
-The `total_cost_usd` value reported by Claude CLI is recorded for each invocation.
+The Claude CLI reports `total_cost_usd`. The orchestrator parses the value but does not yet store it in the task state or the audit log. Codex and Gemini cost is not measured.
 
 ## Operations
 

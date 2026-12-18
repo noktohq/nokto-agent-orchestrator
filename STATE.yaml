@@ -4,17 +4,32 @@ schema_version: 1
 project: nokto-agent-orchestrator — agentisk kodeleveranse via PR
 repo: noktohq/nokto-agent-orchestrator
 state: active
-phase: v1 i bruk, dokumentert på engelsk
-now: null
+phase: v1 i bruk; P0-herding etter revisjon desember 2026
+now: 'P0 uke 1 (P0-1, P0-3, P0-4, P0-8, P1-6) ferdig på grenen nokto/intelligent-shannon-gwszpl, venter på
+  PR og CI'
 next:
-  - 'Vurder egen OS-bruker eller container uten push-legitimasjon for implementereren (push-vakten
-    begrenser ikke agentprosessen, se SECURITY.md)'
+  - 'P0-5: hemmelighetsskanning med gitleaks på diff, commit-meldinger og PR-tekst før review
+    (tests/security/knownGaps.test.ts)'
+  - 'P0-6: review som feiler lukket — uavhengig leverandør påkrevd, critical/major blokkerer, review-JSON
+    valideres (tests/orchestrator/knownGaps.test.ts A1)'
+  - 'P0-7: utvidet hard-blokkliste for agent-, CI- og IDE-konfigurasjon (knownGaps SCOPE)'
+  - 'P0-2: implementerer og verifisering i sandbox (egen OS-bruker eller container uten push-legitimasjon;
+    push-vakten begrenser ikke agentprosessen, se SECURITY.md)'
   - Følg opp moderat advisory GHSA-g3hv-75wg-m249 i minimatch 10 (dev, via @typescript-eslint) når upstream
     tillater minimatch 11
-waiting: []
+waiting:
+  - 'Eier aktiverer ruleset på main (Settings → Rules: PR med minst 1 godkjenning, Block force pushes).
+    Preflight stopper run/resume mot main til dette er gjort; verifiser med doctor --base-branch main'
 blockers: []
 decisions_needed: []
 done:
+  - what: 'P0 uke 1 etter revisjon: Codex-argv rettet og kontrakttest mot ekte CLI med CI-jobb (P0-1),
+      preflight for grenbeskyttelse (P0-3), prosessgruppe-drap med SIGKILL-eskalering (P0-4),
+      tilstandsintegritet med id-validering, lås, dry-run-navnerom og zod ved lasting (P0-8),
+      dokumentasjon rettet (P1-6), kjente hull som it.fails-tester'
+    at: '2026-12-18'
+    evidence: 'grenen nokto/intelligent-shannon-gwszpl, commit 790c34f..6de8ee1; vitest 27 filer, 251 bestått,
+      43 forventede feil, 9 hoppet over; kontrakttest 8/8 mot claude 2.1.352 og codex 0.179.0'
   - what: 'Avhengigheter: MCP-SDK 1.32.2, zod 4.6.7, vitest 4.1.12, vite 6.4.6; pnpm audit --prod uten funn'
     at: '2026-11-13'
     evidence: 'PR #10'
@@ -60,9 +75,14 @@ milestones:
     evidence: 'PR #6'
   - id: scope-enforcement
     title: Diff sjekkes mot allowedPaths før review
-    status: in_progress
+    status: done
     date: '2026-11-13'
-    evidence: 'grenen nokto/scope-vakt, commit 28909e5 — ikke flettet til main'
+    evidence: 'PR #9, squash-commit 7dcb7eb på main'
+  - id: p0-uke-1
+    title: 'P0 uke 1 etter revisjon: Codex, grenbeskyttelse, prosesskontroll, tilstandsintegritet, dokumentasjon'
+    status: in_progress
+    date: '2026-12-18'
+    evidence: 'grenen nokto/intelligent-shannon-gwszpl — ikke flettet til main'
 environment:
   runtime: Node 20+, pnpm 9; claude/codex CLI; GEMINI_API_KEY valgfritt
   deploy: CLI/MCP-prosess lokalt; deploy/cloudrun for endepunkt
@@ -71,29 +91,41 @@ environment:
 production_status: unknown
 production_note: deploy/cloudrun finnes; om Cloud Run-tjenesten kjører nå er ukjent.
 branch: main
-last_verified_commit: d0b6151
+last_verified_commit: 06f7f17
 last_checkpoint:
-  at: '2026-11-13'
-  branch: nokto/scope-vakt
-  commit: 28909e5
+  at: '2026-12-18'
+  branch: nokto/intelligent-shannon-gwszpl
+  commit: 6de8ee1
   dirty: false
   done:
-    - src/security/scope.ts med assertDiffWithinScope og felles path-policy (brukt av validator.ts)
-    - Vakten kjører etter hver implementering (pipeline.ts) og rett før push (pr.ts); brudd feiler oppgaven
-    - Push-vakt med beskyttede grener (main, master, baseBranch, origin/HEAD) og krav om grenprefiks
-    - pr.ts pusher den sjekkede commiten til refs/heads/<agentgren> med hooks av
-    - Regresjonstester (ekte git i tmp-repo + mocket git), SECURITY.md og README oppdatert
+    - 'P0-1: codex -a never exec … (global flagg foran exec); buildCodexArgv/buildClaudeArgv; tests/contract mot
+      ekte CLI uten betalte kall; CI-jobb cli-contract; doctor viser kontrakttestet versjon'
+    - 'P0-3: src/security/baseProtection.ts; run/resume krever PR med godkjenning og blokkert force-push;
+      --allow-unprotected-base auditeres; doctor --base-branch'
+    - 'P0-4: prosessgrupper i runCommand, SIGTERM → SIGKILL etter 5 s, etterkommere drepes, opprydding ved
+      exit og signaler'
+    - 'P0-8: id-validering, låsfil per oppgave, dry-run i eget navnerom, zod-validering ved lasting,
+      TaskAlreadyExistsError i runTask for CLI og MCP'
+    - 'P1-6: README, README.no, RUNBOOK, RUNBOOK.no og SECURITY.md rettet mot faktisk atferd'
+    - Probene fra revisjonen er regresjonstester (rettet) eller it.fails med veikart-ID (åpent)
   verified:
-    - pnpm install --frozen-lockfile, pnpm lint, pnpm typecheck, pnpm test (152 bestått, 1 hoppet over), pnpm build
-      — lokalt 2026-11-13
+    - 'pnpm lint, pnpm format:check, pnpm typecheck, pnpm test (251 bestått, 43 forventede feil, 9 hoppet over),
+      pnpm build — lokalt 2026-12-18'
+    - 'Hver commit 790c34f..e764776 typesjekker og består testene isolert'
+    - 'NOKTO_CLI_CONTRACT=1 vitest run tests/contract: 8/8 mot claude 2.1.352 og codex 0.179.0'
+    - 'Probe F1 (codex stopper ved innlogging, ikke argumentfeil), F2 (timeout løses, 0 barnebarn igjen),
+      A2 og STORE'
+    - 'GitHub-API for main: rulesets [] og 404 "Branch not protected" — preflight blokkerer som forventet'
+    - gitleaks 8.28.0 over src, tests og .github uten funn
   not_verified:
-    - CI på grenen
+    - CI på grenen (kjører først på pull request), inkludert jobben cli-contract
     - Ende-til-ende-kjøring med ekte implementerer (claude/codex) mot et reelt repo
+    - Preflight mot en gren med aktivt ruleset (main har ingen beskyttelse)
   remaining:
-    - Hemmelighetsskanning og reviewer-diff bruker fortsatt origin/<baseBranch>...HEAD
-    - Remote-URL og credential-oppsett i delt git-konfig er ikke låst
+    - P0-2, P0-5, P0-6, P0-7 (se next)
+    - Kostnad lagres ikke, og timeoutMinutes håndheves ikke per oppgave (P1-2)
   blockers: []
-  next_action: Gjennomgå PR-utkastet for nokto/scope-vakt
+  next_action: Opprett PR fra nokto/intelligent-shannon-gwszpl og la CI kjøre
 last_session: null
 security_findings:
   - what: allowedPaths håndheves ikke strukturelt mot implementerers diff (kjent gap)
@@ -108,7 +140,31 @@ security_findings:
     status: accepted
     ref: 'SECURITY.md: Known limitations'
     since: '2026-11-13'
-updated_at: '2026-11-13T15:15:00Z'
+  - what: Oppgave-id med ../ kunne lese og skrive utenfor stateDir; dry-run overskrev lagret status
+    status: mitigated
+    ref: 'SECURITY.md: Task state'
+    since: '2026-12-18'
+  - what: Timeout drepte ikke prosesstreet; barnebarn overlevde og løftet kunne henge
+    status: mitigated
+    ref: 'SECURITY.md: Process control'
+    since: '2026-12-18'
+  - what: Basegrenen main er uten ruleset og grenbeskyttelse
+    status: open
+    ref: 'SECURITY.md: Base-branch preflight; preflight stopper run/resume til beskyttelse er aktivert'
+    since: '2026-12-18'
+  - what: Hemmelighetsskanneren fanger 2 av 11 vanlige formater
+    status: open
+    ref: tests/security/knownGaps.test.ts
+    since: '2026-12-18'
+  - what: Review feiler åpent når ingen sekundær leverandør er tilgjengelig
+    status: open
+    ref: tests/orchestrator/knownGaps.test.ts
+    since: '2026-12-18'
+  - what: Implementereren kjører uten sandbox som samme OS-bruker
+    status: open
+    ref: 'SECURITY.md: Known limitations'
+    since: '2026-12-18'
+updated_at: '2026-12-18T18:55:00Z'
 sources:
   - README.md
   - RUNBOOK.md

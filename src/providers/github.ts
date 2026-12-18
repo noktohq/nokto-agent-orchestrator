@@ -152,3 +152,95 @@ export async function addLabelsToIssue(
     );
   }
 }
+
+/** Én aktiv regel for en gren, slik `GET /repos/{o}/{r}/rules/branches/{branch}` gir den. */
+export interface BranchRule {
+  type: string;
+  parameters?: Record<string, unknown>;
+  ruleset_source?: string;
+  ruleset_id?: number;
+}
+
+export type BranchRulesResult =
+  { status: 'ok'; rules: BranchRule[] } | { status: 'unknown'; reason: string };
+
+/** Klassisk grenbeskyttelse (`GET /repos/{o}/{r}/branches/{b}/protection`). */
+export interface ClassicBranchProtection {
+  required_pull_request_reviews?: { required_approving_review_count?: number } | null;
+  allow_force_pushes?: { enabled?: boolean } | null;
+  allow_deletions?: { enabled?: boolean } | null;
+  enforce_admins?: { enabled?: boolean } | null;
+}
+
+export type ClassicProtectionResult =
+  | { status: 'protected'; protection: ClassicBranchProtection }
+  | { status: 'unprotected' }
+  | { status: 'unknown'; reason: string };
+
+/**
+ * Aktive ruleset-regler for en gren. Krever bare lesetilgang til repoet. Feil gir
+ * `unknown` med årsak, aldri en tom regelliste, slik at en API-feil ikke kan tolkes
+ * som "ingen regler".
+ */
+export async function getBranchRules(
+  config: OrchestratorConfig,
+  ref: RepoRef,
+  branch: string
+): Promise<BranchRulesResult> {
+  let res: Response;
+  try {
+    res = await githubFetch(
+      config,
+      `/repos/${ref.owner}/${ref.repo}/rules/branches/${encodeURIComponent(branch)}?per_page=100`
+    );
+  } catch (err) {
+    return {
+      status: 'unknown',
+      reason: `rulesets: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+  if (!res.ok) {
+    const text = await res.text();
+    return { status: 'unknown', reason: `rulesets: HTTP ${res.status} ${text.slice(0, 200)}` };
+  }
+  const json: unknown = await res.json();
+  if (!Array.isArray(json)) {
+    return { status: 'unknown', reason: 'rulesets: uventet svarformat' };
+  }
+  return { status: 'ok', rules: json as BranchRule[] };
+}
+
+/**
+ * Klassisk grenbeskyttelse. Endepunktet krever Administration: read. 404 med
+ * "Branch not protected" betyr ubeskyttet; alle andre feil (403, 404 uten den
+ * meldingen, nettverk) betyr at status er ukjent.
+ */
+export async function getClassicBranchProtection(
+  config: OrchestratorConfig,
+  ref: RepoRef,
+  branch: string
+): Promise<ClassicProtectionResult> {
+  let res: Response;
+  try {
+    res = await githubFetch(
+      config,
+      `/repos/${ref.owner}/${ref.repo}/branches/${encodeURIComponent(branch)}/protection`
+    );
+  } catch (err) {
+    return {
+      status: 'unknown',
+      reason: `klassisk beskyttelse: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+  if (res.ok) {
+    return { status: 'protected', protection: (await res.json()) as ClassicBranchProtection };
+  }
+  const text = await res.text();
+  if (res.status === 404 && /branch not protected/i.test(text)) {
+    return { status: 'unprotected' };
+  }
+  return {
+    status: 'unknown',
+    reason: `klassisk beskyttelse: HTTP ${res.status} ${text.slice(0, 200)}`,
+  };
+}
