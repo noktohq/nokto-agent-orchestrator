@@ -23,12 +23,20 @@ function buildPlanPrompt(contract: TaskContract): string {
     contract.scope.disallowedPaths.length > 0
       ? `Forbudte filstier: ${contract.scope.disallowedPaths.join(', ')}`
       : '',
+    contract.scope.immutablePaths.length > 0
+      ? `Uforanderlige filer (eksisterende filer kan ikke endres, nye kan legges til): ${contract.scope.immutablePaths.join(', ')}`
+      : '',
+    `Beskyttede filer som kan endres (manifester, låsefiler, bygg-/test-/lintkonfig): ${
+      contract.scope.allowProtectedPaths.length > 0
+        ? contract.scope.allowProtectedPaths.join(', ')
+        : 'ingen'
+    }`,
     `Akseptansekriterier: ${contract.acceptanceCriteria.join('; ')}`,
     `Testkommandoer som må bestå: ${contract.testRequirements.commands.join('; ')}`,
     ``,
     `Planen skal KUN referere filer innenfor tillatte stier. Ikke foreslå endringer`,
-    `utenfor scope. Ikke foreslå endringer i .github/workflows/ med mindre det er`,
-    `eksplisitt en del av scope.`,
+    `utenfor scope. CI-, agent-, IDE- og hook-konfigurasjon (.github/, .gitlab-ci.yml,`,
+    `CLAUDE.md, AGENTS.md, .claude/, .vscode/ o.l.) og hemmelighetsfiler kan aldri endres.`,
     ``,
     PLAN_JSON_SCHEMA_HINT,
   ]

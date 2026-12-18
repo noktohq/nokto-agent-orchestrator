@@ -20,7 +20,8 @@ vi.mock('../../src/providers/github.js', () => ({
 }));
 
 const { createWorktree } = await import('../../src/orchestrator/worktree.js');
-const { createTaskPullRequest, SecretsInDiffError } = await import('../../src/orchestrator/pr.js');
+const { createTaskPullRequest } = await import('../../src/orchestrator/pr.js');
+const { SecretsDetectedError } = await import('../../src/orchestrator/secretGate.js');
 const { assertDiffWithinScope, ScopeViolationError } = await import('../../src/security/scope.js');
 const { gitConfigDigest, GitIntegrityError } = await import('../../src/security/gitIntegrity.js');
 
@@ -52,7 +53,13 @@ function contract(): TaskContract {
     id: 'pr-int',
     title: 'PR integrasjon',
     goal: 'x',
-    scope: { description: 'x', allowedPaths: ['src/**'], disallowedPaths: [] },
+    scope: {
+      description: 'x',
+      allowedPaths: ['src/**'],
+      disallowedPaths: [],
+      allowProtectedPaths: [],
+      immutablePaths: [],
+    },
     acceptanceCriteria: ['x'],
     testRequirements: { commands: ['pnpm run lint'], mustPass: true },
     constraints: {
@@ -61,6 +68,7 @@ function contract(): TaskContract {
       allowedImplementers: ['claude'],
       reviewers: ['claude', 'gemini'],
       secondaryReviewers: ['codex', 'gemini'],
+      requireIndependentReview: true,
     },
     git: { baseBranch: 'main', branchPrefix: 'agent/' },
     metadata: { labels: [] },
@@ -151,7 +159,26 @@ describe('createTaskPullRequest mot lokal bare-remote (ekte git, uten mock av sc
 
     await expect(
       createTaskPullRequest(config, contract(), plan, review, null, verify, wt)
-    ).rejects.toThrow(SecretsInDiffError);
+    ).rejects.toThrow(SecretsDetectedError);
+    expect(remoteRef(`refs/heads/${wt.branch}`)).toBe('');
+  });
+
+  it('P0-5: en hemmelighet i commit-meldingen stopper pushen', async () => {
+    const wt = await createWorktree(config, 'pr-int', 1, 'agent/', 'main');
+    write(wt.path, 'src/a.ts', 'export const a = 2;\n');
+    commitAll(wt.path, 'endring\n\nnøkkel: glpat-' + 'x'.repeat(20));
+
+    const err = await createTaskPullRequest(
+      config,
+      contract(),
+      plan,
+      review,
+      null,
+      verify,
+      wt
+    ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SecretsDetectedError);
+    expect((err as InstanceType<typeof SecretsDetectedError>).patterns).toEqual(['gitlab-token']);
     expect(remoteRef(`refs/heads/${wt.branch}`)).toBe('');
   });
 
@@ -166,7 +193,7 @@ describe('createTaskPullRequest mot lokal bare-remote (ekte git, uten mock av sc
 
     await expect(
       createTaskPullRequest(config, contract(), plan, review, null, verify, wt)
-    ).rejects.toThrow(SecretsInDiffError);
+    ).rejects.toThrow(SecretsDetectedError);
     expect(remoteRef(`refs/heads/${wt.branch}`)).toBe('');
   });
 

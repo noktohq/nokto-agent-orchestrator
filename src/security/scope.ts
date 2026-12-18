@@ -18,40 +18,224 @@ import type { ProviderInvocationResult, TaskContract } from '../types.js';
  */
 
 /**
- * Stier som aldri kan endres av en agent, uansett allowedPaths.
+ * Stier som aldri kan endres av en agent, uansett allowedPaths. Felles for dem: innholdet
+ * kjøres eller tolkes senere med andres rettigheter (CI, utviklermaskiner, agentkjøringer),
+ * styrer godkjenning eller sikkerhetsskanning, eller er hemmeligheter.
  *
- * - git-metadata og `.gitattributes` (kan skjule innhold for diff/skanning og velge
- *   filter-drivere), `.gitmodules`
- * - hele `.github/` (workflows, lokale actions, CODEOWNERS, dependabot) og CODEOWNERS
- *   andre steder: kjører i CI eller styrer hvem som må godkjenne
- * - `.husky/` (git-hooks hos utviklere) og `.npmrc` (registry/legitimasjon)
- * - hemmelighetsfiler (`.env`, `*.env`, `.env.*`, `config.json`)
+ * Matches uten skille mellom store og små bokstaver (se isHardBlockedPath).
  */
 export const HARD_BLOCKED_GLOBS: readonly string[] = [
+  // Git-metadata. `.gitattributes` kan skjule innhold for diff/skanning og velge
+  // filter-drivere.
   '.git/**',
   '**/.git/**',
   '**/.gitattributes',
   '.gitmodules',
   '**/.gitmodules',
+  // GitHub (workflows, lokale actions, dependabot) og kodeeierskap uansett plassering.
   '.github/**',
-  'CODEOWNERS',
-  'docs/CODEOWNERS',
+  '**/CODEOWNERS',
+  // Andre CI-systemer.
+  '**/.gitlab-ci.yml',
+  '.gitlab/**',
+  '.circleci/**',
+  '**/Jenkinsfile',
+  '**/Jenkinsfile.*',
+  '**/*.jenkinsfile',
+  '**/azure-pipelines*.yml',
+  '**/azure-pipelines*.yaml',
+  '.azure-pipelines/**',
+  '.azuredevops/**',
+  '**/.travis.yml',
+  '**/bitbucket-pipelines.yml',
+  '.buildkite/**',
+  '**/.drone.yml',
+  '**/.drone.yaml',
+  '.woodpecker/**',
+  '**/.woodpecker.yml',
+  '**/.woodpecker.yaml',
+  '**/appveyor.yml',
+  '**/.appveyor.yml',
+  '**/cloudbuild.yml',
+  '**/cloudbuild.yaml',
+  '**/buildspec.yml',
+  '**/buildspec.yaml',
+  '.teamcity/**',
+  '.semaphore/**',
+  '.tekton/**',
+  '.forgejo/**',
+  '.gitea/**',
+  '**/codemagic.yaml',
+  // Agentkonfigurasjon og -instruksjoner: en endring her er prompt injection som varer
+  // inn i senere agentkjøringer.
+  '**/.claude/**',
+  '**/CLAUDE.md',
+  '**/CLAUDE.local.md',
+  '**/AGENTS.md',
+  '**/AGENTS.override.md',
+  '**/GEMINI.md',
+  '**/.mcp.json',
+  '**/.codex/**',
+  '**/.gemini/**',
+  '**/.cursor/**',
+  '**/.cursorrules',
+  '**/.windsurf/**',
+  '**/.windsurfrules',
+  '**/.clinerules',
+  '**/.clinerules/**',
+  '**/.roo/**',
+  '**/.continue/**',
+  '**/.aider.conf.yml',
+  '**/.junie/**',
+  '**/.amazonq/**',
+  '**/.kiro/**',
+  // IDE-oppgaver, devcontainer og miljø som kjøres når repoet åpnes.
+  '**/.vscode/**',
+  '**/.idea/**',
+  '**/.zed/**',
+  '**/.devcontainer/**',
+  '**/.devcontainer.json',
+  '**/.envrc',
+  // Git-hooks og hook-oppsett hos utviklere.
   '.husky/**',
+  '**/.pre-commit-config.yaml',
+  '**/lefthook.yml',
+  '**/lefthook.yaml',
+  '**/.lefthook.yml',
+  '**/.lefthook.yaml',
+  '**/lefthook-local.yml',
+  '**/.lefthook-local.yml',
+  '**/.lintstagedrc',
+  '**/.lintstagedrc.*',
+  '**/lint-staged.config.*',
+  // Pakkebehandler og registry: legitimasjon, registry-adresser og kode som kjøres ved
+  // installasjon.
   '**/.npmrc',
+  '**/.yarnrc',
+  '**/.yarnrc.yml',
+  '**/.pnpmfile.cjs',
+  '**/.pnpmfile.mjs',
+  '**/.yarn/plugins/**',
+  '**/.yarn/releases/**',
+  '**/bunfig.toml',
+  '**/.pypirc',
+  '**/pip.conf',
+  // Konfigurasjon for hemmelighetsskanning.
+  '**/.gitleaks.toml',
+  '**/.gitleaksignore',
+  '**/.secrets.baseline',
+  // Hemmeligheter og nøkler.
   '**/.env',
   '**/*.env',
   '**/.env.*',
   '**/config.json',
+  '**/id_rsa*',
+  '**/id_dsa*',
+  '**/id_ecdsa*',
+  '**/id_ed25519*',
+  '**/.ssh/**',
+  '**/*.pem',
+  '**/*.key',
+  '**/*.p12',
+  '**/*.pfx',
+  '**/*.jks',
+  '**/*.keystore',
+  '**/*.ppk',
+  '**/service-account*.json',
+  '**/*credentials*.json',
+  '**/secrets.yml',
+  '**/secrets.yaml',
+  '**/secrets.json',
+  '**/.netrc',
+  '**/.git-credentials',
+  '**/.htpasswd',
+  '**/kubeconfig',
+  '**/*.kubeconfig',
+  '**/.aws/**',
 ];
 
-/** Alltid tillatt selv om de matcher HARD_BLOCKED_GLOBS, f.eks. `.env.example`. */
-export const HARD_BLOCK_EXCEPTIONS: readonly string[] = ['**/.env.example'];
+/**
+ * Beskyttede stier: kan endres, men bare når kontrakten tillater hver fil eksplisitt i
+ * `scope.allowProtectedPaths`. Dekker det som bestemmer hvilke avhengigheter som
+ * installeres og hva verifiseringen faktisk kjører, så en agent ikke kan svekke testene
+ * som skal verifisere den eller dra inn nye pakker uten at det var bestilt.
+ */
+export const PROTECTED_GLOBS: readonly string[] = [
+  // Avhengigheter og låsefiler.
+  '**/package.json',
+  '**/package-lock.json',
+  '**/npm-shrinkwrap.json',
+  '**/pnpm-lock.yaml',
+  '**/pnpm-workspace.yaml',
+  '**/yarn.lock',
+  '**/bun.lock',
+  '**/bun.lockb',
+  '**/requirements*.txt',
+  '**/pyproject.toml',
+  '**/poetry.lock',
+  '**/uv.lock',
+  '**/Pipfile',
+  '**/Pipfile.lock',
+  '**/setup.py',
+  '**/setup.cfg',
+  '**/Gemfile',
+  '**/Gemfile.lock',
+  '**/go.mod',
+  '**/go.sum',
+  '**/Cargo.toml',
+  '**/Cargo.lock',
+  '**/composer.json',
+  '**/composer.lock',
+  // Bygg-, test- og lintkonfigurasjon.
+  '**/tsconfig*.json',
+  '**/vite.config.*',
+  '**/vitest.config.*',
+  '**/vitest.workspace.*',
+  '**/jest.config.*',
+  '**/playwright.config.*',
+  '**/cypress.config.*',
+  '**/karma.conf.*',
+  '**/.mocharc*',
+  '**/pytest.ini',
+  '**/conftest.py',
+  '**/tox.ini',
+  '**/noxfile.py',
+  '**/eslint.config.*',
+  '**/.eslintrc*',
+  '**/.eslintignore',
+  '**/.prettierrc*',
+  '**/prettier.config.*',
+  '**/.prettierignore',
+  '**/biome.json',
+  '**/biome.jsonc',
+  '**/Makefile',
+  '**/justfile',
+  '**/Taskfile.yml',
+  // Containere.
+  '**/Dockerfile',
+  '**/Dockerfile.*',
+  '**/*.dockerfile',
+  '**/.dockerignore',
+  '**/docker-compose*.yml',
+  '**/docker-compose*.yaml',
+  '**/compose.yml',
+  '**/compose.yaml',
+];
+
+/** Alltid tillatt selv om de matcher HARD_BLOCKED_GLOBS: maler for miljøvariabler. */
+export const HARD_BLOCK_EXCEPTIONS: readonly string[] = [
+  '**/.env.example',
+  '**/.env.sample',
+  '**/.env.template',
+];
 
 export type ScopeRule =
   | 'unsafe_path'
   | 'outside_allowed'
   | 'disallowed'
   | 'hard_blocked'
+  | 'protected'
+  | 'immutable'
   | 'symlink'
   | 'submodule'
   | 'merge_commit'
@@ -133,14 +317,26 @@ export function isHardBlockedPath(path: string): boolean {
   );
 }
 
+export function isProtectedPath(path: string): boolean {
+  return matchesAnyFolded(path, PROTECTED_GLOBS);
+}
+
+/** Scope-reglene én sti sjekkes mot. Tilsvarer kontraktens `scope`. */
+export interface PathScope {
+  allowedPaths: readonly string[];
+  disallowedPaths: readonly string[];
+  /** Beskyttede filer kontrakten tillater eksplisitt. Utelatt = ingen. */
+  allowProtectedPaths?: readonly string[];
+}
+
 /**
  * Sjekker én sti mot kontraktens scope. Samme regler for plan og diff.
  * Returnerer alle brudd (tom liste = tillatt).
+ *
+ * Uforanderlige filer (`immutablePaths`) sjekkes bare mot den faktiske diffen i
+ * assertDiffWithinScope, fordi regelen avhenger av om filen finnes i basen.
  */
-export function checkPathAgainstScope(
-  path: string,
-  scope: Pick<TaskContract['scope'], 'allowedPaths' | 'disallowedPaths'>
-): ScopeViolation[] {
+export function checkPathAgainstScope(path: string, scope: PathScope): ScopeViolation[] {
   const unsafe = unsafePathReason(path);
   if (unsafe) {
     return [
@@ -173,10 +369,46 @@ export function checkPathAgainstScope(
     violations.push({
       path,
       rule: 'hard_blocked',
-      reason: `Filsti "${path}" er alltid blokkert (hemmeligheter/CI-rettigheter/git-metadata).`,
+      reason: `Filsti "${path}" er alltid blokkert (CI, agentkonfigurasjon, IDE, hooks, pakkebehandler, skannerkonfigurasjon, hemmeligheter eller git-metadata).`,
     });
+  } else if (isProtectedPath(path)) {
+    const folded = foldPath(path);
+    const allowed = (scope.allowProtectedPaths ?? []).some((p) => foldPath(p) === folded);
+    if (!allowed) {
+      violations.push({
+        path,
+        rule: 'protected',
+        reason: `Filsti "${path}" er beskyttet (avhengigheter, bygg-, test- eller lintkonfigurasjon) og må stå i scope.allowProtectedPaths.`,
+      });
+    }
   }
   return violations;
+}
+
+/**
+ * Uforanderlige filer som er endret, slettet eller har fått ny modus i forhold til basen.
+ * `entries` er rå diff-oppføringer mot base-commiten; `srcMode` 000000 betyr at filen ikke
+ * fantes i basen, og da er den ny og tillatt.
+ */
+export function immutableViolations(
+  entries: readonly { srcMode: string; path: string }[],
+  immutablePaths: readonly string[]
+): ScopeViolation[] {
+  if (immutablePaths.length === 0) return [];
+  const out: ScopeViolation[] = [];
+  const seen = new Set<string>();
+  for (const e of entries) {
+    if (seen.has(e.path) || e.srcMode === '000000') continue;
+    if (unsafePathReason(e.path) !== null) continue;
+    if (!matchesAnyFolded(e.path, immutablePaths)) continue;
+    seen.add(e.path);
+    out.push({
+      path: e.path,
+      rule: 'immutable',
+      reason: `Filsti "${e.path}" er uforanderlig i kontrakten (scope.immutablePaths) og finnes i basen: den kan ikke endres eller slettes.`,
+    });
+  }
+  return out;
 }
 
 /** Margin under fangstgrensen i runCommand: output nær grensen regnes som avkortet. */
@@ -424,8 +656,10 @@ async function inspectCommits(
  *
  * Endringer = commits siden basen + ukommiterte endringer i sporede filer + usporede
  * filer som ikke er ignorert. Hver sti må være trygg, innenfor `allowedPaths`, utenfor
- * `disallowedPaths` og ikke hard-blokkert. Symlenker, submoduler/innebygde repoer og
- * stier som peker ut av worktreet avvises.
+ * `disallowedPaths`, ikke hard-blokkert, og beskyttede filer må være tillatt i
+ * `allowProtectedPaths`. Filer i `immutablePaths` som finnes i basen, må være uendret i
+ * nettodiffen (det verifiseringen og PR-en ser). Symlenker, submoduler/innebygde repoer
+ * og stier som peker ut av worktreet avvises.
  *
  * Fail closed: feil fra git, output som kan være avkortet, HEAD som ikke er
  * agentgrenen, historikk som ikke bygger på basen, eller ingen endringer → kaster.
@@ -526,6 +760,9 @@ export async function assertDiffWithinScope(
     ...parseRaw(committedRaw.stdout, 'git diff --raw (commits)'),
     ...parseRaw(worktreeRaw.stdout, 'git diff --raw (arbeidskopi)'),
   ];
+  // Begge er differ mot base-commiten: srcMode sier om filen fantes i basen. Kopieres før
+  // per-commit-oppføringene (mot forrige commit) legges til under.
+  const netEntriesAgainstBase = [...rawEntries];
 
   const untrackedPaths = splitNul(untracked.stdout);
   const netFiles = new Set([
@@ -576,6 +813,10 @@ export async function assertDiffWithinScope(
 
   for (const path of files) {
     for (const v of checkPathAgainstScope(path, contract.scope)) add(v);
+  }
+
+  for (const v of immutableViolations(netEntriesAgainstBase, contract.scope.immutablePaths)) {
+    add(v);
   }
 
   for (const e of rawEntries) {

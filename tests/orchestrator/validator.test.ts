@@ -29,7 +29,13 @@ function contract() {
     id: 'validator-test',
     title: 'x',
     goal: 'x',
-    scope: { description: 'x', allowedPaths: ['src/**'], disallowedPaths: ['src/secret/**'] },
+    scope: {
+      description: 'x',
+      allowedPaths: ['src/**'],
+      disallowedPaths: ['src/secret/**'],
+      allowProtectedPaths: [],
+      immutablePaths: [],
+    },
     acceptanceCriteria: ['x'],
     testRequirements: { commands: ['pnpm run lint'], mustPass: true },
     constraints: {
@@ -38,6 +44,7 @@ function contract() {
       allowedImplementers: ['claude' as const],
       reviewers: ['claude' as const, 'gemini' as const],
       secondaryReviewers: ['codex' as const, 'gemini' as const],
+      requireIndependentReview: true,
     },
     git: { baseBranch: 'main', branchPrefix: 'agent/' },
     metadata: { labels: [] },

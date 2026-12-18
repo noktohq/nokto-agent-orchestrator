@@ -27,6 +27,10 @@ vi.mock('../../src/orchestrator/secondaryReviewer.js', () => ({
   secondaryReviewCode: vi.fn(),
 }));
 vi.mock('../../src/orchestrator/verifier.js', () => ({ runVerify: vi.fn() }));
+vi.mock('../../src/orchestrator/secretGate.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/orchestrator/secretGate.js')>()),
+  assertBranchFreeOfSecrets: vi.fn(),
+}));
 vi.mock('../../src/orchestrator/pr.js', () => ({ createTaskPullRequest: vi.fn() }));
 vi.mock('../../src/security/scope.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/security/scope.js')>()),
@@ -48,9 +52,9 @@ const { createWorktree, removeWorktree, deleteLocalBranch } =
   await import('../../src/orchestrator/worktree.js');
 const { implementTask } = await import('../../src/orchestrator/implementer.js');
 const { reviewCode } = await import('../../src/orchestrator/reviewer.js');
-const { needsSecondaryReview, secondaryReviewCode } =
-  await import('../../src/orchestrator/secondaryReviewer.js');
+const { needsSecondaryReview } = await import('../../src/orchestrator/secondaryReviewer.js');
 const { runVerify } = await import('../../src/orchestrator/verifier.js');
+const { assertBranchFreeOfSecrets } = await import('../../src/orchestrator/secretGate.js');
 const { createTaskPullRequest } = await import('../../src/orchestrator/pr.js');
 const { assertDiffWithinScope } = await import('../../src/security/scope.js');
 const { gitConfigDigest, assertGitConfigUnchanged } =
@@ -61,14 +65,20 @@ const { TaskStore } = await import('../../src/orchestrator/taskStore.js');
 
 const TASK_ID = 'known-gap';
 const plan = { summary: 'plan', steps: [], risks: [], filesExpectedToChange: ['a/x.ts'] };
-const okReview = { reviewer: 'claude' as const, approved: true, findings: [], raw: '' };
+const okReview = { reviewer: 'gemini' as const, approved: true, findings: [], raw: '' };
 
 function contract(maxRetries: number): TaskContract {
   return {
     id: TASK_ID,
     title: 'Kjent hull',
     goal: 'g',
-    scope: { description: 'x', allowedPaths: ['a/**'], disallowedPaths: [] },
+    scope: {
+      description: 'x',
+      allowedPaths: ['a/**'],
+      disallowedPaths: [],
+      allowProtectedPaths: [],
+      immutablePaths: [],
+    },
     acceptanceCriteria: ['x'],
     testRequirements: { commands: ['pnpm run lint'], mustPass: true },
     constraints: {
@@ -77,6 +87,7 @@ function contract(maxRetries: number): TaskContract {
       allowedImplementers: ['claude'],
       reviewers: ['claude', 'gemini'],
       secondaryReviewers: ['codex', 'gemini'],
+      requireIndependentReview: true,
     },
     git: { baseBranch: 'main', branchPrefix: 'agent/' },
     metadata: { labels: [] },
@@ -159,6 +170,7 @@ describe('kjente hull i pipelinen', () => {
     vi.mocked(removeWorktree).mockResolvedValue(undefined);
     vi.mocked(deleteLocalBranch).mockResolvedValue(undefined);
     vi.mocked(runVerify).mockResolvedValue({ passed: true, commands: [] });
+    vi.mocked(assertBranchFreeOfSecrets).mockResolvedValue(undefined);
     vi.mocked(assertDiffWithinScope).mockResolvedValue({
       baseSha: 'a'.repeat(40),
       headSha: 'b'.repeat(40),
@@ -179,24 +191,6 @@ describe('kjente hull i pipelinen', () => {
     rmSync(dir, { recursive: true, force: true });
     vi.clearAllMocks();
   });
-
-  it.fails(
-    'A1 / S9 / P0-6: uten tilgjengelig sekundær reviewer opprettes ingen PR (major-funn)',
-    async () => {
-      vi.mocked(reviewCode).mockResolvedValue({
-        reviewer: 'claude',
-        approved: true,
-        findings: [{ severity: 'major', file: 'a/x.ts', summary: 'auth bypass' }],
-        raw: '',
-      });
-      vi.mocked(needsSecondaryReview).mockReturnValue(true);
-      vi.mocked(secondaryReviewCode).mockResolvedValue(null);
-      const store = new TaskStore(config.stateDir);
-      const state = await runTask({ config, store }, contract(1));
-      expect(state.phase).toBe('failed');
-      expect(createTaskPullRequest).not.toHaveBeenCalled();
-    }
-  );
 
   it.fails(
     'A3 / F5 / P1-3: krasj i revieweren bruker ikke opp et implementeringsforsøk',

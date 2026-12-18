@@ -63,6 +63,14 @@ function buildImplementationPrompt(
     contract.scope.disallowedPaths.length > 0
       ? `Rør ALDRI: ${contract.scope.disallowedPaths.join(', ')}.`
       : '',
+    contract.scope.immutablePaths.length > 0
+      ? `Eksisterende filer som matcher disse mønstrene skal IKKE endres eller slettes (nye filer er lov): ${contract.scope.immutablePaths.join(', ')}.`
+      : '',
+    `Manifester, låsefiler og bygg-/test-/lintkonfigurasjon (package.json, lockfiler, tsconfig, vitest/jest/eslint-konfig, Dockerfile o.l.) er beskyttet${
+      contract.scope.allowProtectedPaths.length > 0
+        ? `; bare disse kan endres: ${contract.scope.allowProtectedPaths.join(', ')}`
+        : ' og skal ikke endres'
+    }. Agent-, CI-, IDE- og hook-konfigurasjon og hemmelighetsfiler kan aldri endres.`,
     `Mål: ${contract.goal}`,
     `Plan: ${plan.summary}`,
     `Steg: ${plan.steps.map((s) => `${s.order}. ${s.description}`).join(' | ')}`,

@@ -36,7 +36,13 @@ function baseContract(commands: string[]): TaskContract {
     id: 'verify-test',
     title: 'Verify test',
     goal: 'Test',
-    scope: { description: 'x', allowedPaths: ['**'], disallowedPaths: [] },
+    scope: {
+      description: 'x',
+      allowedPaths: ['**'],
+      disallowedPaths: [],
+      allowProtectedPaths: [],
+      immutablePaths: [],
+    },
     acceptanceCriteria: ['x'],
     testRequirements: { commands, mustPass: true },
     constraints: {
@@ -45,6 +51,7 @@ function baseContract(commands: string[]): TaskContract {
       allowedImplementers: ['claude'],
       reviewers: ['claude', 'gemini'],
       secondaryReviewers: ['codex', 'gemini'],
+      requireIndependentReview: true,
     },
     git: { baseBranch: 'main', branchPrefix: 'agent/' },
     metadata: { labels: [] },

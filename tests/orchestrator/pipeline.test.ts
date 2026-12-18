@@ -13,16 +13,19 @@ vi.mock('../../src/orchestrator/worktree.js', () => ({
   deleteLocalBranch: vi.fn(),
 }));
 vi.mock('../../src/orchestrator/implementer.js', () => ({ implementTask: vi.fn() }));
-vi.mock('../../src/orchestrator/reviewer.js', () => ({
+vi.mock('../../src/orchestrator/reviewer.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/orchestrator/reviewer.js')>()),
   reviewCode: vi.fn(),
-  reviewHasBlockers: (r: { findings: Array<{ severity: string }> }) =>
-    r.findings.some((f) => f.severity === 'blocker'),
 }));
 vi.mock('../../src/orchestrator/secondaryReviewer.js', () => ({
   needsSecondaryReview: vi.fn(),
   secondaryReviewCode: vi.fn(),
 }));
 vi.mock('../../src/orchestrator/verifier.js', () => ({ runVerify: vi.fn() }));
+vi.mock('../../src/orchestrator/secretGate.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/orchestrator/secretGate.js')>()),
+  assertBranchFreeOfSecrets: vi.fn(),
+}));
 vi.mock('../../src/orchestrator/pr.js', () => ({ createTaskPullRequest: vi.fn() }));
 vi.mock('../../src/security/scope.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/security/scope.js')>()),
@@ -48,6 +51,8 @@ const { reviewCode } = await import('../../src/orchestrator/reviewer.js');
 const { needsSecondaryReview, secondaryReviewCode } =
   await import('../../src/orchestrator/secondaryReviewer.js');
 const { runVerify } = await import('../../src/orchestrator/verifier.js');
+const { assertBranchFreeOfSecrets, SecretsDetectedError } =
+  await import('../../src/orchestrator/secretGate.js');
 const { createTaskPullRequest } = await import('../../src/orchestrator/pr.js');
 const { assertDiffWithinScope, ScopeViolationError, ScopeInspectionError } =
   await import('../../src/security/scope.js');
@@ -75,7 +80,13 @@ function contract(overrides: Partial<TaskContract['constraints']> = {}): TaskCon
     id: 'pipeline-test',
     title: 'Pipeline test',
     goal: 'Test hele arbeidsflyten',
-    scope: { description: 'x', allowedPaths: ['a/**'], disallowedPaths: [] },
+    scope: {
+      description: 'x',
+      allowedPaths: ['a/**'],
+      disallowedPaths: [],
+      allowProtectedPaths: [],
+      immutablePaths: [],
+    },
     acceptanceCriteria: ['x'],
     testRequirements: { commands: ['pnpm run lint'], mustPass: true },
     constraints: {
@@ -84,6 +95,7 @@ function contract(overrides: Partial<TaskContract['constraints']> = {}): TaskCon
       allowedImplementers: ['claude'],
       reviewers: ['claude', 'gemini'],
       secondaryReviewers: ['codex', 'gemini'],
+      requireIndependentReview: true,
       ...overrides,
     },
     git: { baseBranch: 'main', branchPrefix: 'agent/' },
@@ -92,7 +104,7 @@ function contract(overrides: Partial<TaskContract['constraints']> = {}): TaskCon
 }
 
 const plan = { summary: 'plan', steps: [], risks: [], filesExpectedToChange: ['a/x.ts'] };
-const okReview = { reviewer: 'claude' as const, approved: true, findings: [], raw: '' };
+const okReview = { reviewer: 'gemini' as const, approved: true, findings: [], raw: '' };
 const okVerify = { passed: true, commands: [] };
 
 describe('runTask (pipeline, med mockede agent-leverandører)', () => {
@@ -141,6 +153,7 @@ describe('runTask (pipeline, med mockede agent-leverandører)', () => {
     vi.mocked(needsSecondaryReview).mockReturnValue(false);
     vi.mocked(reviewCode).mockResolvedValue(okReview);
     vi.mocked(runVerify).mockResolvedValue(okVerify);
+    vi.mocked(assertBranchFreeOfSecrets).mockResolvedValue(undefined);
     vi.mocked(assertDiffWithinScope).mockResolvedValue({
       baseSha: 'a'.repeat(40),
       headSha: 'b'.repeat(40),
@@ -475,7 +488,7 @@ describe('runTask (pipeline, med mockede agent-leverandører)', () => {
     it('sjekker hvert forsøk: brudd etter en korrigering stopper oppgaven', async () => {
       vi.mocked(implementTask).mockResolvedValue(okImpl);
       vi.mocked(reviewCode).mockResolvedValueOnce({
-        reviewer: 'claude',
+        reviewer: 'gemini',
         approved: false,
         findings: [{ severity: 'blocker', file: 'a/x.ts', summary: 'feil' }],
         raw: '',
@@ -524,6 +537,148 @@ describe('runTask (pipeline, med mockede agent-leverandører)', () => {
     });
   });
 
+  describe('P0-5 / P0-6: hemmelighetsport og uavhengig gjennomgang', () => {
+    const claudeImpl = { ok: true, implementer: 'claude' as const, summary: 's', stderrTail: '' };
+    const claudeReview = { reviewer: 'claude' as const, approved: true, findings: [], raw: '' };
+
+    it('A1 / S9: major-funn og ingen sekundær reviewer gir failed og ingen PR', async () => {
+      vi.mocked(implementTask).mockResolvedValue(claudeImpl);
+      vi.mocked(reviewCode).mockResolvedValue({
+        reviewer: 'gemini',
+        approved: true,
+        findings: [{ severity: 'major', file: 'a/x.ts', summary: 'auth bypass' }],
+        raw: '',
+      });
+      vi.mocked(needsSecondaryReview).mockReturnValue(true);
+      vi.mocked(secondaryReviewCode).mockResolvedValue(null);
+      const store = new TaskStore(config.stateDir);
+      const state = await runTask({ config, store }, contract({ maxRetries: 1 }));
+
+      expect(state.phase).toBe('failed');
+      expect(createTaskPullRequest).not.toHaveBeenCalled();
+      expect(runVerify).not.toHaveBeenCalled();
+      expect(state.attempts.at(-1)?.failureReason).toMatch(/\[major\] a\/x\.ts auth bypass/);
+    });
+
+    it('implementereren gjennomgikk egen endring og ingen sekundær er tilgjengelig: failed uten nye forsøk', async () => {
+      vi.mocked(implementTask).mockResolvedValue(claudeImpl);
+      vi.mocked(reviewCode).mockResolvedValue(claudeReview);
+      vi.mocked(needsSecondaryReview).mockReturnValue(true);
+      vi.mocked(secondaryReviewCode).mockResolvedValue(null);
+      const store = new TaskStore(config.stateDir);
+      const state = await runTask({ config, store }, contract({ maxRetries: 2 }));
+
+      expect(state.phase).toBe('failed');
+      expect(implementTask).toHaveBeenCalledTimes(1);
+      expect(runVerify).not.toHaveBeenCalled();
+      expect(createTaskPullRequest).not.toHaveBeenCalled();
+      expect(deleteLocalBranch).toHaveBeenCalledWith(config, 'agent/x-1');
+      expect(state.attempts.at(-1)?.failureReason).toMatch(/Ingen uavhengig gjennomgang/);
+      const events = new AuditLog(config.auditDir, 'pipeline-test').readAll();
+      expect(events.find((e) => e.type === 'independent_review_missing')).toMatchObject({
+        implementer: 'claude',
+        reviewer: 'claude',
+      });
+    });
+
+    it('requireIndependentReview: false tillater PR, men auditeres', async () => {
+      vi.mocked(implementTask).mockResolvedValue(claudeImpl);
+      vi.mocked(reviewCode).mockResolvedValue(claudeReview);
+      vi.mocked(needsSecondaryReview).mockReturnValue(true);
+      vi.mocked(secondaryReviewCode).mockResolvedValue(null);
+      const store = new TaskStore(config.stateDir);
+      const state = await runTask({ config, store }, contract({ requireIndependentReview: false }));
+
+      expect(state.phase).toBe('pr_created');
+      const events = new AuditLog(config.auditDir, 'pipeline-test').readAll();
+      expect(events.some((e) => e.type === 'independent_review_waived')).toBe(true);
+    });
+
+    it('sekundær gjennomgang fra en annen leverandør gjør gjennomgangen uavhengig', async () => {
+      vi.mocked(implementTask).mockResolvedValue(claudeImpl);
+      vi.mocked(reviewCode).mockResolvedValue(claudeReview);
+      vi.mocked(needsSecondaryReview).mockReturnValue(true);
+      vi.mocked(secondaryReviewCode).mockResolvedValue({
+        reviewer: 'codex',
+        approved: true,
+        findings: [],
+        raw: '',
+      });
+      const store = new TaskStore(config.stateDir);
+      const state = await runTask({ config, store }, contract());
+
+      expect(state.phase).toBe('pr_created');
+      expect(vi.mocked(secondaryReviewCode).mock.calls[0]?.slice(4)).toEqual([
+        'a'.repeat(40),
+        'b'.repeat(40),
+      ]);
+    });
+
+    it('hemmelighet i agentgrenen før gjennomgang: ingen diff sendes, failed, grenen i karantene', async () => {
+      vi.mocked(implementTask).mockResolvedValue(claudeImpl);
+      vi.mocked(assertBranchFreeOfSecrets).mockRejectedValueOnce(
+        new SecretsDetectedError('Mulig hemmelighet funnet før gjennomgang.', 'before_review', [
+          'npm-token',
+        ])
+      );
+      const store = new TaskStore(config.stateDir);
+      const state = await runTask({ config, store }, contract({ maxRetries: 2 }));
+
+      expect(state.phase).toBe('failed');
+      expect(reviewCode).not.toHaveBeenCalled();
+      expect(secondaryReviewCode).not.toHaveBeenCalled();
+      expect(implementTask).toHaveBeenCalledTimes(1);
+      expect(createTaskPullRequest).not.toHaveBeenCalled();
+      expect(removeWorktree).toHaveBeenCalled();
+      expect(deleteLocalBranch).not.toHaveBeenCalled();
+      expect(vi.mocked(assertBranchFreeOfSecrets).mock.calls[0]).toEqual([
+        resolve(dir, 'wt-1'),
+        'a'.repeat(40),
+        'b'.repeat(40),
+        'before_review',
+      ]);
+      expect(state.attempts.at(-1)?.failureReason).toMatch(/karantene/);
+      const events = new AuditLog(config.auditDir, 'pipeline-test').readAll();
+      expect(events.find((e) => e.type === 'secret_detected')).toMatchObject({
+        stage: 'before_review',
+        patterns: ['npm-token'],
+        quarantinedBranch: 'agent/x-1',
+      });
+    });
+
+    it('feil i hemmelighetsskanningen (git) stopper oppgaven fail closed', async () => {
+      vi.mocked(implementTask).mockResolvedValue(claudeImpl);
+      vi.mocked(assertBranchFreeOfSecrets).mockRejectedValueOnce(
+        new ScopeInspectionError('git log -p for hemmelighetsskanning feilet')
+      );
+      const store = new TaskStore(config.stateDir);
+      const state = await runTask({ config, store }, contract());
+
+      expect(state.phase).toBe('failed');
+      expect(reviewCode).not.toHaveBeenCalled();
+      expect(deleteLocalBranch).toHaveBeenCalledWith(config, 'agent/x-1');
+    });
+
+    it('hemmelighet oppdaget i PR-steget: failed (ikke completed), grenen i karantene', async () => {
+      vi.mocked(implementTask).mockResolvedValue(claudeImpl);
+      vi.mocked(createTaskPullRequest).mockRejectedValueOnce(
+        new SecretsDetectedError('Mulig hemmelighet funnet i PR-teksten.', 'pr_text', ['jwt'])
+      );
+      const store = new TaskStore(config.stateDir);
+      const state = await runTask({ config, store }, contract());
+
+      expect(state.phase).toBe('failed');
+      expect(state.prUrl).toBeNull();
+      expect(deleteLocalBranch).not.toHaveBeenCalled();
+      const events = new AuditLog(config.auditDir, 'pipeline-test').readAll();
+      expect(events.find((e) => e.type === 'secret_detected')).toMatchObject({
+        stage: 'pr_text',
+        patterns: ['jwt'],
+      });
+      expect(events.some((e) => e.type === 'pr_creation_skipped')).toBe(false);
+    });
+  });
+
   describe('låst base og git-integritet mellom forsøk', () => {
     it('forsøk 2 bruker base-commiten fra forsøk 1, ikke en ny fetch', async () => {
       vi.mocked(implementTask)
@@ -539,7 +694,11 @@ describe('runTask (pipeline, med mockede agent-leverandører)', () => {
       expect(calls[0]?.[5]).toEqual({});
       expect(calls[1]?.[5]).toEqual({ baseSha: '1'.repeat(40) });
       expect(state.security).toEqual({ baseSha: '1'.repeat(40), gitConfigDigest: 'digest-1' });
-      expect(vi.mocked(reviewCode).mock.calls[0]?.[4]).toBe('2'.repeat(40));
+      // Gjennomgangen får nøyaktig base og head som scope-vakten sjekket.
+      expect(vi.mocked(reviewCode).mock.calls[0]?.slice(4)).toEqual([
+        'a'.repeat(40),
+        'b'.repeat(40),
+      ]);
       expect(vi.mocked(createTaskPullRequest).mock.calls[0]?.[7]).toEqual({
         gitConfigDigest: 'digest-1',
       });

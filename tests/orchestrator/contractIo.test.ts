@@ -43,6 +43,56 @@ describe('loadTaskContract', () => {
     expect(contract.constraints.timeoutMinutes).toBe(30);
     expect(contract.git.branchPrefix).toBe('agent/');
     expect(contract.metadata.labels).toEqual([]);
+    expect(contract.scope.allowProtectedPaths).toEqual([]);
+    expect(contract.scope.immutablePaths).toEqual([]);
+    expect(contract.constraints.requireIndependentReview).toBe(true);
+  });
+
+  function writeScope(name: string, scopeLines: string[]): string {
+    const file = resolve(dir, name);
+    writeFileSync(
+      file,
+      [
+        'id: my-task',
+        'title: En tittel',
+        'goal: Et mål',
+        'scope:',
+        '  description: x',
+        '  allowedPaths: ["**"]',
+        ...scopeLines,
+        'acceptanceCriteria: ["x"]',
+        'testRequirements:',
+        '  commands: ["pnpm run lint"]',
+      ].join('\n'),
+      'utf8'
+    );
+    return file;
+  }
+
+  it('P0-7: godtar eksakte stier i allowProtectedPaths og mønstre i immutablePaths', () => {
+    const contract = loadTaskContract(
+      writeScope('ok.yaml', [
+        '  allowProtectedPaths: ["package.json", "apps/web/pnpm-lock.yaml"]',
+        '  immutablePaths: ["tests/**"]',
+      ])
+    );
+    expect(contract.scope.allowProtectedPaths).toEqual(['package.json', 'apps/web/pnpm-lock.yaml']);
+    expect(contract.scope.immutablePaths).toEqual(['tests/**']);
+  });
+
+  it('P0-7: avviser jokertegn og usikre stier i allowProtectedPaths', () => {
+    for (const bad of [
+      '"**"',
+      '"*.json"',
+      '"../package.json"',
+      '"/package.json"',
+      '"./package.json"',
+    ]) {
+      expect(
+        () => loadTaskContract(writeScope('bad.yaml', [`  allowProtectedPaths: [${bad}]`])),
+        bad
+      ).toThrow(ContractParseError);
+    }
   });
 
   it('avviser gemini som implementerer — provideren har ingen CLI-sandbox', () => {
