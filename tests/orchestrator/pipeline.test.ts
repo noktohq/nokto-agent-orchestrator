@@ -33,6 +33,11 @@ vi.mock('../../src/security/gitIntegrity.js', async (importOriginal) => ({
   gitConfigDigest: vi.fn(),
   assertGitConfigUnchanged: vi.fn(),
 }));
+vi.mock('../../src/security/baseProtection.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/security/baseProtection.js')>()),
+  assertBaseBranchProtected: vi.fn(),
+  checkBaseBranchProtection: vi.fn(),
+}));
 
 const { planTask } = await import('../../src/orchestrator/planner.js');
 const { validatePlan } = await import('../../src/orchestrator/validator.js');
@@ -48,9 +53,22 @@ const { assertDiffWithinScope, ScopeViolationError, ScopeInspectionError } =
   await import('../../src/security/scope.js');
 const { gitConfigDigest, assertGitConfigUnchanged, GitIntegrityError } =
   await import('../../src/security/gitIntegrity.js');
+const { assertBaseBranchProtected, checkBaseBranchProtection, BaseBranchProtectionError } =
+  await import('../../src/security/baseProtection.js');
 const { AuditLog } = await import('../../src/audit.js');
-const { runTask } = await import('../../src/orchestrator/pipeline.js');
-const { TaskStore } = await import('../../src/orchestrator/taskStore.js');
+const { runTask, resumeTask, TaskAlreadyExistsError, DRY_RUN_NAMESPACE } =
+  await import('../../src/orchestrator/pipeline.js');
+const { TaskStore, TaskLockedError, TaskStoreError } =
+  await import('../../src/orchestrator/taskStore.js');
+
+const protectedReport = {
+  branch: 'main',
+  repo: 'x/y',
+  ok: true,
+  sources: ['ruleset:pull_request', 'ruleset:non_fast_forward'],
+  problems: [],
+  warnings: [],
+};
 
 function contract(overrides: Partial<TaskContract['constraints']> = {}): TaskContract {
   return {
@@ -133,6 +151,8 @@ describe('runTask (pipeline, med mockede agent-leverandører)', () => {
       url: 'https://api.github.com/repos/x/y/pulls/1',
       htmlUrl: 'https://github.com/x/y/pull/1',
     });
+    vi.mocked(assertBaseBranchProtected).mockResolvedValue(protectedReport);
+    vi.mocked(checkBaseBranchProtection).mockResolvedValue(protectedReport);
   });
 
   afterEach(() => {
@@ -150,6 +170,157 @@ describe('runTask (pipeline, med mockede agent-leverandører)', () => {
     expect(createTaskPullRequest).not.toHaveBeenCalled();
     expect(createWorktree).toHaveBeenCalledTimes(1);
     expect(removeWorktree).toHaveBeenCalledTimes(1);
+    // Dry-run lagres i eget navnerom, ikke som ekte status, og krever ikke beskyttet base.
+    expect(store.exists(c.id)).toBe(false);
+    expect(store.namespace(DRY_RUN_NAMESPACE).load(c.id).dryRun).toBe(true);
+    expect(assertBaseBranchProtected).not.toHaveBeenCalled();
+    expect(new AuditLog(resolve(config.auditDir, DRY_RUN_NAMESPACE), c.id).readAll()).not.toEqual(
+      []
+    );
+    expect(new AuditLog(config.auditDir, c.id).readAll()).toEqual([]);
+  });
+
+  describe('statusintegritet og låsing', () => {
+    function okImplementation(): void {
+      vi.mocked(implementTask).mockResolvedValue({
+        ok: true,
+        implementer: 'claude',
+        summary: 'ok',
+        stderrTail: '',
+      });
+    }
+
+    it('dry-run overskriver ikke status for en ferdig oppgave med samme id (probe A2)', async () => {
+      okImplementation();
+      const store = new TaskStore(config.stateDir);
+      const c = contract();
+      const real = await runTask({ config, store }, c);
+      expect(real.phase).toBe('pr_created');
+
+      const dry = await runTask({ config, store }, c, { dryRun: true });
+      expect(dry.phase).toBe('completed');
+
+      const after = store.load(c.id);
+      expect(after.phase).toBe('pr_created');
+      expect(after.prUrl).toBe('https://github.com/x/y/pull/1');
+      expect(after.dryRun).toBe(false);
+    });
+
+    it('ny kjøring for en id med lagret status avvises uten å endre status', async () => {
+      okImplementation();
+      const store = new TaskStore(config.stateDir);
+      const c = contract();
+      await runTask({ config, store }, c);
+      vi.mocked(planTask).mockClear();
+
+      await expect(runTask({ config, store }, c)).rejects.toBeInstanceOf(TaskAlreadyExistsError);
+      expect(planTask).not.toHaveBeenCalled();
+      expect(store.load(c.id).phase).toBe('pr_created');
+    });
+
+    it('avviser en kjøring når oppgaven er låst av en annen levende prosess', async () => {
+      const store = new TaskStore(config.stateDir);
+      const lock = store.acquireLock('pipeline-test');
+      try {
+        await expect(runTask({ config, store }, contract())).rejects.toBeInstanceOf(
+          TaskLockedError
+        );
+        await expect(
+          runTask({ config, store }, contract(), { dryRun: true })
+        ).rejects.toBeInstanceOf(TaskLockedError);
+        expect(planTask).not.toHaveBeenCalled();
+      } finally {
+        lock.release();
+      }
+    });
+
+    it('slipper låsen etter fullført kjøring og etter feil i preflight', async () => {
+      okImplementation();
+      const store = new TaskStore(config.stateDir);
+      vi.mocked(assertBaseBranchProtected).mockRejectedValueOnce(
+        new BaseBranchProtectionError('ubeskyttet')
+      );
+      await expect(runTask({ config, store }, contract())).rejects.toThrow('ubeskyttet');
+      store.acquireLock('pipeline-test').release();
+
+      await runTask({ config, store }, contract());
+      store.acquireLock('pipeline-test').release();
+    });
+
+    it('resume med dry-run avvises, og resume av en ferdig oppgave endrer ingenting', async () => {
+      okImplementation();
+      const store = new TaskStore(config.stateDir);
+      const c = contract();
+      await runTask({ config, store }, c);
+      const before = store.load(c.id);
+      vi.mocked(planTask).mockClear();
+
+      await expect(resumeTask({ config, store }, c.id, { dryRun: true })).rejects.toBeInstanceOf(
+        TaskStoreError
+      );
+      const resumed = await resumeTask({ config, store }, c.id);
+      expect(resumed).toEqual(before);
+      expect(store.load(c.id)).toEqual(before);
+      expect(planTask).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('grenbeskyttelse (preflight)', () => {
+    it('ubeskyttet base stopper kjøringen før planlegging, uten lagret status', async () => {
+      vi.mocked(assertBaseBranchProtected).mockRejectedValueOnce(
+        new BaseBranchProtectionError('Force-push til basegrenen er ikke blokkert.')
+      );
+      const store = new TaskStore(config.stateDir);
+      await expect(runTask({ config, store }, contract())).rejects.toBeInstanceOf(
+        BaseBranchProtectionError
+      );
+      expect(planTask).not.toHaveBeenCalled();
+      expect(store.exists('pipeline-test')).toBe(false);
+      expect(assertBaseBranchProtected).toHaveBeenCalledWith(config, 'main');
+      const events = new AuditLog(config.auditDir, 'pipeline-test').readAll();
+      expect(events.map((e) => e.type)).toEqual(['base_protection_failed']);
+      expect(events[0]?.['reason']).toMatch(/Force-push/);
+    });
+
+    it('vellykket sjekk auditeres med kildene', async () => {
+      vi.mocked(implementTask).mockResolvedValue({
+        ok: true,
+        implementer: 'claude',
+        summary: 'ok',
+        stderrTail: '',
+      });
+      const store = new TaskStore(config.stateDir);
+      await runTask({ config, store }, contract());
+      const events = new AuditLog(config.auditDir, 'pipeline-test').readAll();
+      const verified = events.find((e) => e.type === 'base_protection_verified');
+      expect(verified).toMatchObject({ branch: 'main', sources: protectedReport.sources });
+    });
+
+    it('allowUnprotectedBase overstyrer og auditerer hva som mangler', async () => {
+      vi.mocked(implementTask).mockResolvedValue({
+        ok: true,
+        implementer: 'claude',
+        summary: 'ok',
+        stderrTail: '',
+      });
+      vi.mocked(checkBaseBranchProtection).mockResolvedValueOnce({
+        branch: 'main',
+        repo: null,
+        ok: false,
+        sources: [],
+        problems: ['GITHUB_TOKEN er ikke satt, så grenbeskyttelsen kan ikke verifiseres.'],
+        warnings: [],
+      });
+      const store = new TaskStore(config.stateDir);
+      const state = await runTask({ config, store }, contract(), { allowUnprotectedBase: true });
+
+      expect(state.phase).toBe('pr_created');
+      expect(assertBaseBranchProtected).not.toHaveBeenCalled();
+      const events = new AuditLog(config.auditDir, 'pipeline-test').readAll();
+      const overridden = events.find((e) => e.type === 'base_protection_overridden');
+      expect(overridden).toMatchObject({ branch: 'main', protected: false });
+      expect(overridden?.['problems']).toEqual([expect.stringMatching(/GITHUB_TOKEN/)]);
+    });
   });
 
   it('lykkes ved første forsøk og oppretter PR', async () => {

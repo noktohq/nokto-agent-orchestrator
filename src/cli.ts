@@ -7,7 +7,8 @@ import { validatePlan } from './orchestrator/validator.js';
 import { reviewCode } from './orchestrator/reviewer.js';
 import { runVerify } from './orchestrator/verifier.js';
 import { runTask, resumeTask, cancelTask } from './orchestrator/pipeline.js';
-import { TaskStore } from './orchestrator/taskStore.js';
+import { TaskStore, TaskStoreError } from './orchestrator/taskStore.js';
+import { BaseBranchProtectionError, checkBaseBranchProtection } from './security/baseProtection.js';
 import { loadTaskContract } from './orchestrator/contractIo.js';
 import type { TaskContract, TaskPlan } from './types.js';
 
@@ -42,10 +43,25 @@ program
   .description(
     'Sjekker faktisk tilgjengelighet av claude/codex/gh-CLI, GEMINI_API_KEY og GITHUB_TOKEN'
   )
-  .action(async () => {
+  .option(
+    '--base-branch <gren>',
+    'sjekk også grenbeskyttelsen til basegrenen (krever GITHUB_TOKEN); gir exit 1 når den ikke holder'
+  )
+  .action(async (opts: { baseBranch?: string }) => {
     const config = loadConfig();
     const report = await runDoctor(config);
-    printJson(report);
+    if (opts.baseBranch) {
+      const baseBranchProtection = await checkBaseBranchProtection(config, opts.baseBranch);
+      printJson({ providers: report, baseBranchProtection });
+      if (!baseBranchProtection.ok) {
+        process.stderr.write(
+          `Advarsel: basegrenen "${opts.baseBranch}" oppfyller ikke kravene: ${baseBranchProtection.problems.join(' ')}\n`
+        );
+        process.exitCode = 1;
+      }
+    } else {
+      printJson(report);
+    }
     // Gemini teller ikke som implementerer — den kan kun brukes til gjennomgangsroller.
     const implementerAvailable = report.some(
       (r) => (r.provider === 'claude' || r.provider === 'codex') && r.available
@@ -75,16 +91,17 @@ program
     'Kjører hele arbeidsflyten: plan → valider → implementer → gjennomgå → verifiser → PR'
   )
   .requiredOption('--task <fil>', 'sti til oppgavekontrakt (YAML/JSON)')
-  .action(async (opts: { task: string }) => {
+  .option(
+    '--allow-unprotected-base',
+    'kjør selv om basegrenen ikke krever PR med godkjenning og blokkerer force-push (auditeres)'
+  )
+  .action(async (opts: { task: string; allowUnprotectedBase?: boolean }) => {
     const config = loadConfig();
     const contract = loadTaskContract(opts.task);
     const store = new TaskStore(config.stateDir);
-    if (store.exists(contract.id)) {
-      fail(
-        `Oppgave "${contract.id}" finnes allerede i statuslager. Bruk "resume" eller velg en annen id.`
-      );
-    }
-    const state = await runTask({ config, store }, contract);
+    const state = await runTask({ config, store }, contract, {
+      allowUnprotectedBase: opts.allowUnprotectedBase === true,
+    });
     printJson(state);
     if (state.phase === 'failed') process.exitCode = 1;
   });
@@ -160,11 +177,17 @@ program
   .command('resume')
   .description('Gjenopptar en tidligere avbrutt oppgave fra lagret status')
   .requiredOption('--task-id <id>', 'oppgave-id')
-  .action(async (opts: { taskId: string }) => {
+  .option(
+    '--allow-unprotected-base',
+    'kjør selv om basegrenen ikke krever PR med godkjenning og blokkerer force-push (auditeres)'
+  )
+  .action(async (opts: { taskId: string; allowUnprotectedBase?: boolean }) => {
     const config = loadConfig();
     const store = new TaskStore(config.stateDir);
     if (!store.exists(opts.taskId)) fail(`Ingen lagret oppgave med id "${opts.taskId}".`);
-    const state = await resumeTask({ config, store }, opts.taskId);
+    const state = await resumeTask({ config, store }, opts.taskId, {
+      allowUnprotectedBase: opts.allowUnprotectedBase === true,
+    });
     printJson(state);
     if (state.phase === 'failed') process.exitCode = 1;
   });
@@ -184,7 +207,12 @@ program
 try {
   await program.parseAsync(process.argv);
 } catch (err) {
-  if (err instanceof ConfigError) {
+  // Forventede feil med meldinger til operatøren: ingen stack trace.
+  if (
+    err instanceof ConfigError ||
+    err instanceof TaskStoreError ||
+    err instanceof BaseBranchProtectionError
+  ) {
     fail(err.message);
   }
   fail(err instanceof Error ? (err.stack ?? err.message) : String(err));
