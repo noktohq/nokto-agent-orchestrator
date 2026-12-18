@@ -17,8 +17,9 @@ Code, OpenAI Codex, Google Gemini) and runs their output through structural
 controls before a human ever sees a pull request. See the "Security" table
 in [README.md](README.md) for the full control list (argument-based process
 execution, binary allowlist, Git subcommand rules, force-push blocking, main
-branch protection, worktree isolation, secret scanning, audit-log redaction,
-Codex sandbox hard block, runtime provider verification).
+branch protection, base-branch preflight, worktree isolation, secret
+scanning, audit-log redaction, Codex sandbox hard block, runtime provider
+verification, process-group control, task state integrity).
 
 Two boundaries worth calling out explicitly:
 
@@ -172,7 +173,64 @@ not stopped. The prefix requirement already keeps every branch outside the
 agent prefix out of reach. Without an explicit policy (for example test
 commands), the default is `main`/`master` protected and prefix `agent/`.
 
+## Base-branch preflight
+
+`src/security/baseProtection.ts` runs before every real `run` and `resume`
+(not before dry-run). The base branch must:
+
+- require a pull request with at least one approving review (ruleset rule
+  `pull_request` with `required_approving_review_count >= 1`, or classic
+  `required_pull_request_reviews`), and
+- block force-push (ruleset rule `non_fast_forward`, or classic protection
+  with `allow_force_pushes` disabled).
+
+It reads `GET /repos/{owner}/{repo}/rules/branches/{branch}` and
+`GET /repos/{owner}/{repo}/branches/{branch}/protection`. Only a 404 with
+"Branch not protected" counts as unprotected; any other error means the
+status is unknown. A missing `GITHUB_TOKEN`, an unknown repository or
+protection that cannot be read stops the run (fail closed), unless the
+requirements are already met by the source that could be read.
+`--allow-unprotected-base` overrides; the override and the problems found are
+written to the audit log (`base_protection_overridden`). A blocked run is
+audited as `base_protection_failed`.
+
+## Process control
+
+`runCommand` (`src/providers/exec.ts`) starts every Claude, Codex and
+verification process as the leader of its own process group. At timeout the
+group gets SIGTERM, then SIGKILL after 5 seconds. When the leader exits, the
+rest of the group is killed, so background processes started by an agent or
+a test command do not outlive the step. The promise resolves even if a
+detached descendant keeps stdout open. Groups still alive when the
+orchestrator exits (including on SIGINT, SIGTERM and SIGHUP) are killed. A
+process that calls `setsid()` leaves the group and is not reached.
+
+## Task state
+
+- Task ids are validated against the contract's id pattern before they are
+  used as file names, so an id like `../x` cannot read or write outside the
+  state directory.
+- Stored state is validated with a zod schema when it is loaded. Invalid
+  JSON, a wrong shape or a contract id that does not match the file name is
+  an error, not a silent default.
+- Each task has an exclusive lock file (`<id>.lock`, created with `O_EXCL`,
+  holding pid and host). A lock from a dead process on the same host is
+  taken over; a lock from another host is never taken over automatically.
+- Dry-run state and audit go to separate `dry-run` directories and never
+  overwrite the state of a real run.
+
 ## Known limitations
+
+- **Known gaps are tests.** `tests/security/knownGaps.test.ts` and
+  `tests/orchestrator/knownGaps.test.ts` describe the desired behaviour as
+  expected failures (`it.fails`): secret scanner coverage (2 of 11 formats),
+  agent and CI configuration outside `.github/` not hard-blocked, review that
+  fails open when no secondary provider is available, unvalidated review and
+  plan JSON, interpreters in the binary allowlist, and resume and cancel
+  semantics.
+- The base-branch preflight cannot read ruleset bypass lists without admin
+  access. A token whose owner is on a bypass list can still push to the base
+  branch. The check runs once when a run starts.
 
 - **The push guard does not bound the agent process.** It checks the
   orchestrator's own `git push`. The implementer runs as the same OS user with
