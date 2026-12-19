@@ -75,11 +75,42 @@ is rejected when it is:
   `scope.disallowedPaths` (matched case-insensitively after NFKC folding, so
   `src/Secrets/k.ts` hits `src/secrets/**`);
 - hard-blocked, case-insensitively after NFKC folding (`.github/workflowſ/`
-  hits too): `.git/**`, `**/.git/**`, `**/.gitattributes`, `.gitmodules`,
-  `**/.gitmodules`, all of `.github/**` (workflows, local actions, CODEOWNERS,
-  dependabot), `CODEOWNERS`, `docs/CODEOWNERS`, `.husky/**`, `**/.npmrc`,
-  `**/.env`, `**/*.env`, `**/.env.*`, `**/config.json` (exception:
-  `**/.env.example`);
+  hits too). `HARD_BLOCKED_GLOBS` in `src/security/scope.ts` covers, in any
+  directory unless noted:
+  - Git metadata: `.git/**`, `.gitattributes`, `.gitmodules`;
+  - GitHub and ownership: `.github/**` at the root, `CODEOWNERS`;
+  - CI for other systems: GitLab, CircleCI, Jenkins, Azure Pipelines, Travis,
+    Bitbucket, Buildkite, Drone, Woodpecker, AppVeyor, Cloud Build, CodeBuild,
+    TeamCity, Semaphore, Tekton, Forgejo, Gitea, Codemagic;
+  - agent instructions and configuration: `.claude/**`, `CLAUDE.md`,
+    `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.override.md`, `GEMINI.md`,
+    `.mcp.json`, `.codex/**`, `.gemini/**`, `.cursor/**`, `.cursorrules`,
+    `.windsurf/**`, `.windsurfrules`, `.clinerules`, `.roo/**`,
+    `.continue/**`, `.aider.conf.yml`, `.junie/**`, `.amazonq/**`, `.kiro/**`;
+  - IDE and environment: `.vscode/**`, `.idea/**`, `.zed/**`,
+    `.devcontainer/**`, `.devcontainer.json`, `.envrc`;
+  - Git hooks: `.husky/**`, pre-commit, lefthook, lint-staged;
+  - package-manager configuration: `.npmrc`, `.yarnrc`, `.yarnrc.yml`,
+    `.pnpmfile.*`, `.yarn/plugins/**`, `.yarn/releases/**`, `bunfig.toml`,
+    `.pypirc`, `pip.conf`;
+  - secret-scanner configuration: `.gitleaks.toml`, `.gitleaksignore`,
+    `.secrets.baseline`;
+  - secrets and keys: `.env`, `*.env`, `.env.*`, `config.json`, SSH keys and
+    `.ssh/**`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`,
+    `*.ppk`, service-account and `*credentials*.json`, `secrets.{yml,yaml,json}`,
+    `.netrc`, `.git-credentials`, `.htpasswd`, kubeconfig, `.aws/**`.
+
+  Exceptions: `.env.example`, `.env.sample` and `.env.template`. No contract
+  field can open a hard-blocked path;
+
+- protected (`protected`), case-insensitively after NFKC folding, unless the
+  exact path is listed in `scope.allowProtectedPaths`: package manifests and
+  lockfiles (npm, pnpm, Yarn, Bun, pip, Poetry, uv, Pipenv, setuptools,
+  Bundler, Go, Cargo, Composer), TypeScript, Vite, Vitest, Jest, Playwright,
+  Cypress, Karma, Mocha, pytest, tox and nox configuration, ESLint, Prettier
+  and Biome configuration, `Makefile`, `justfile`, `Taskfile.yml`,
+  Dockerfiles, `.dockerignore` and compose files (`PROTECTED_GLOBS`).
+  `allowProtectedPaths` accepts only exact relative paths, no globs;
 - a symlink (mode `120000`, or an untracked symlink);
 - a submodule (mode `160000`) or an embedded Git repository;
 - resolving outside the worktree (`realpath`, checked on the nearest existing
@@ -88,6 +119,11 @@ is rejected when it is:
 In globs, `**/` matches whole path segments only: `docs/**/README.md` matches
 `docs/README.md` and `docs/a/README.md`, not `docs/NOT_README.md`.
 
+Files matching `scope.immutablePaths` (`immutable`) that exist on the base
+commit must be unchanged in the net diff from the base to the worktree: a
+content change, a deletion or a mode change is rejected. New files are
+allowed, and so is a change that a later commit reverts.
+
 It fails closed. A Git error, a timeout, output that is not `\0`-terminated or
 was truncated at `runCommand`'s capture limit (counted in bytes; output is
 decoded once, so a multibyte character split across pipe chunks stays intact),
@@ -95,7 +131,57 @@ decoded once, so a multibyte character split across pipe chunks stays intact),
 `ScopeInspectionError`. A rule breach throws `ScopeViolationError`. In the
 pipeline either one fails the task at once: no review, no further attempts, no
 push. The event is written to the audit log as `scope_violation` (with `stage`
-`after_implementation`, `before_worktree` or `before_push`).
+`after_implementation`, `before_worktree`, `secret_scan` or `before_push`).
+
+## Secret gate
+
+`src/orchestrator/secretGate.ts` scans with the patterns in
+`src/security/secretScan.ts`: GitHub, GitLab, npm, Shopify, Stripe, OpenAI,
+Anthropic, Google, AWS (key id and secret key), Slack (token and webhook),
+SendGrid and Hugging Face tokens, JWTs, private keys with key material,
+credentials in URLs, assignments to secret-named variables, and comments that
+switch off secret scanners (`gitleaks:allow`, `pragma: allowlist secret`,
+`trufflehog:ignore`). Generic rules require a digit and, for quoted values,
+an entropy of at least 3.5 bits per character, and skip placeholders such as
+`${VAR}` and `<password>`.
+
+The scan runs three times:
+
+1. **Before review**, after the scope guard: `git log -p` for every commit in
+   `<baseSha>..<headSha>`, with the commit message, author and committer
+   lines. The diff a reviewer receives has therefore been scanned.
+2. **Before push**, in `pr.ts`, over the same range.
+3. **Before PR creation**, over the pull-request title, body and labels.
+
+A failed or truncated `git log` stops the task (`ScopeInspectionError`). A hit
+throws `SecretsDetectedError`: the task ends in `failed`, nothing is pushed
+and no pull request is created. The worktree is removed and the agent branch
+is kept in the local repository for inspection (quarantine). The audit log
+gets `secret_detected` with the stage, the pattern names and the branch, never
+the matched text. A clean scan before review is recorded as
+`secret_scan_passed`.
+
+## Review fails closed
+
+`src/orchestrator/reviewer.ts` and `secondaryReviewer.ts`:
+
+- The reviewers get `git diff <baseSha> <headSha>` with the same flags as the
+  scope guard: exactly the commit range that was checked and scanned. A
+  failed, timed-out or truncated diff read is a rejected review.
+- An empty diff, or a diff over 100,000 characters, is a rejected review. The
+  diff is never truncated, so a reviewer cannot approve code it did not see.
+- The output is parsed with a zod schema. Output without valid JSON, with the
+  wrong shape, or with `approved` that is not a boolean is a rejected review.
+- Severities are normalised (`critical` → `blocker`, `high`/`medium` →
+  `major`, `low`/`warning` → `minor`, `note`/`nit` → `info`); an unknown
+  severity counts as `blocker`.
+- A `blocker` or `major` finding rejects the change even when `approved` is
+  `true`.
+- At least one review must come from a provider other than the implementer.
+  Without one the task fails before verification
+  (`independent_review_missing`), unless the contract sets
+  `constraints.requireIndependentReview: false`
+  (`independent_review_waived`).
 
 ## Git integrity between attempts and before push
 
@@ -125,9 +211,9 @@ Git calls:
 - **Hooks and fsmonitor off everywhere.** All orchestrator Git calls
   (`fetch`, `worktree add/remove/prune`, `branch -D`, `symbolic-ref`, diff,
   push) run with `-c core.hooksPath=/dev/null -c core.fsmonitor=false`.
-- **Secret scan and review see what is pushed.** The scan before push reads
-  `git log -p` for every commit in `<baseSha>..<headSha>`; the reviewers get
-  `git diff <baseSha> HEAD`. Both use `--text --no-textconv --no-ext-diff
+- **Secret scan and review see what is pushed.** The scans before review and
+  before push read `git log -p` for every commit in `<baseSha>..<headSha>`;
+  the reviewers get `git diff <baseSha> <headSha>`. Both use `--text --no-textconv --no-ext-diff
 --no-renames --ignore-submodules=none` with replace objects off, so
   `* -diff` in `.gitattributes` or `.git/info/attributes` cannot turn content
   into "Binary files differ". Truncated or failed output stops the push.
@@ -223,11 +309,24 @@ process that calls `setsid()` leaves the group and is not reached.
 
 - **Known gaps are tests.** `tests/security/knownGaps.test.ts` and
   `tests/orchestrator/knownGaps.test.ts` describe the desired behaviour as
-  expected failures (`it.fails`): secret scanner coverage (2 of 11 formats),
-  agent and CI configuration outside `.github/` not hard-blocked, review that
-  fails open when no secondary provider is available, unvalidated review and
-  plan JSON, interpreters in the binary allowlist, and resume and cancel
-  semantics.
+  expected failures (`it.fails`): interpreters (`node -e`, `npx -y`,
+  `python3 -c`) and Git mutations in the repository root allowed by the
+  binary allowlist (S4, S5), plan JSON not validated by type (F12), and
+  resume, retry and cancel semantics (A3–A6).
+- **The secret scanner only knows its patterns.** A secret in a format it has
+  no rule for, or split across lines or files, is not found. gitleaks runs in
+  this repository's own CI over pull-request commits, not inside the pipeline: it honours inline
+  `gitleaks:allow` comments and ignore files in the scanned repository, so it
+  would need its own allowlist configuration before it can act as a gate.
+- **Reviewers can read more than the diff.** The Claude reviewer runs in
+  plan mode with the repository root as working directory, and the Codex
+  reviewer in a read-only sandbox in the worktree. Both can read files there,
+  so a secret already in a readable file can reach the provider. The secret
+  gate covers what the implementer committed, not what the repository already
+  contains.
+- **Immutability is checked on the net diff.** An intermediate commit may
+  change an immutable file as long as a later commit restores it; every
+  commit is still checked against the other path rules.
 - The base-branch preflight cannot read ruleset bypass lists without admin
   access. A token whose owner is on a bypass list can still push to the base
   branch. The check runs once when a run starts.
@@ -248,8 +347,9 @@ process that calls `setsid()` leaves the group and is not reached.
   cannot hide content from the scan (`--text`), and excludes only affect
   untracked files, which are never pushed.
 - The scope guard checks paths, not content. Review and secret scanning
-  still cover what is inside the allowed files. `package.json` scripts are not
-  hard-blocked; the verify step runs them without tokens.
+  still cover what is inside the allowed files. `package.json` is protected,
+  not hard-blocked: a contract that lists it in `allowProtectedPaths` lets the
+  agent change its scripts, and the verify step runs them without tokens.
 - Generated files that are neither committed nor ignored (for example test
   output) fail the check before push, even though only commits are pushed.
 - Inspection calls ignore the global Git config. A repository that relies on

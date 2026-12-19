@@ -13,11 +13,13 @@ import { reviewCode, reviewHasBlockers } from './reviewer.js';
 import { needsSecondaryReview, secondaryReviewCode } from './secondaryReviewer.js';
 import { runVerify } from './verifier.js';
 import { createTaskPullRequest } from './pr.js';
+import { assertBranchFreeOfSecrets, SecretsDetectedError } from './secretGate.js';
 import { TaskStore, TaskStoreError } from './taskStore.js';
 import {
   assertDiffWithinScope,
   ScopeInspectionError,
   ScopeViolationError,
+  type ScopeCheckResult,
 } from '../security/scope.js';
 import {
   assertGitConfigUnchanged,
@@ -45,10 +47,19 @@ export class TaskCancelledError extends Error {}
 export class TaskAlreadyExistsError extends TaskStoreError {}
 
 /**
- * Scope-vakten stoppet oppgaven. Ikke et vanlig mislykket forsøk: en implementerer
- * som skriver utenfor scope får ikke nye forsøk, og ingenting pushes.
+ * En vakt stoppet oppgaven: scope-brudd, mulig hemmelighet i agentgrenen eller ingen
+ * uavhengig gjennomgang. Ikke et vanlig mislykket forsøk: nye forsøk hjelper ikke, og
+ * ingenting pushes. Med `quarantine` beholdes agentgrenen lokalt for manuell
+ * gjennomgang; ellers slettes den.
  */
-class ScopeAbortError extends Error {}
+class TaskAbortError extends Error {
+  constructor(
+    message: string,
+    readonly quarantine = false
+  ) {
+    super(message);
+  }
+}
 
 type GuardError = ScopeViolationError | ScopeInspectionError | GitIntegrityError;
 
@@ -435,8 +446,9 @@ async function executeTask(
         } else {
           // Scope-vakt: den faktiske diffen (ikke planen) mot allowedPaths/disallowedPaths
           // før noen gjennomgang. Kjøres for hvert forsøk, også etter korrigeringer.
+          let scope: ScopeCheckResult;
           try {
-            const scope = await assertDiffWithinScope(config, contract, worktree);
+            scope = await assertDiffWithinScope(config, contract, worktree);
             audit.record('scope_check_passed', contract.id, {
               attempt: attemptNum,
               files: scope.files.length,
@@ -448,14 +460,56 @@ async function executeTask(
               stage: 'after_implementation',
               ...scopeAuditData(err),
             });
-            throw new ScopeAbortError(`Scope-vakt: ${err.message}`);
+            throw new TaskAbortError(`Scope-vakt: ${err.message}`);
           }
+
+          // Hemmelighetsporten: hver commit (patch, melding, forfatter) skannes før
+          // diffen sendes til en gjennomgangsleverandør. Treff stopper oppgaven, og
+          // grenen beholdes lokalt i karantene.
+          try {
+            await assertBranchFreeOfSecrets(
+              worktree.path,
+              scope.baseSha,
+              scope.headSha,
+              'before_review'
+            );
+          } catch (err) {
+            if (err instanceof SecretsDetectedError) {
+              audit.record('secret_detected', contract.id, {
+                attempt: attemptNum,
+                stage: err.stage,
+                patterns: err.patterns,
+                quarantinedBranch: worktree.branch,
+              });
+              throw new TaskAbortError(
+                `${err.message} Grenen ${worktree.branch} er beholdt lokalt i karantene.`,
+                true
+              );
+            }
+            if (!isScopeError(err)) throw err;
+            audit.record('scope_violation', contract.id, {
+              attempt: attemptNum,
+              stage: 'secret_scan',
+              ...scopeAuditData(err),
+            });
+            throw new TaskAbortError(`Hemmelighetsskanning: ${err.message}`);
+          }
+          audit.record('secret_scan_passed', contract.id, { attempt: attemptNum });
 
           checkCancelled(store, state);
           setPhase('reviewing');
-          review = await reviewCode(config, contract, plan, worktree.path, worktree.baseSha);
+          // Diffen til gjennomgang er nøyaktig den sjekkede og skannede commiten.
+          review = await reviewCode(
+            config,
+            contract,
+            plan,
+            worktree.path,
+            scope.baseSha,
+            scope.headSha
+          );
           attempt.review = review;
           audit.record('review_finished', contract.id, {
+            reviewer: review.reviewer,
             approved: review.approved,
             findings: review.findings.length,
           });
@@ -468,17 +522,43 @@ async function executeTask(
               contract,
               plan,
               worktree.path,
-              worktree.baseSha
+              scope.baseSha,
+              scope.headSha
             );
             attempt.secondaryReview = secondaryReview;
             if (secondaryReview) {
               audit.record('secondary_review_finished', contract.id, {
+                reviewer: secondaryReview.reviewer,
                 approved: secondaryReview.approved,
                 findings: secondaryReview.findings.length,
               });
             } else {
               audit.record('secondary_review_unavailable', contract.id, {});
             }
+          }
+
+          // Minst én gjennomgang må komme fra en annen leverandør enn implementereren.
+          // Mangler den, hjelper ikke nye forsøk: oppgaven stoppes før verifisering og PR.
+          const implementer = implResult.implementer;
+          const independent =
+            review.reviewer !== implementer ||
+            (secondaryReview !== null && secondaryReview.reviewer !== implementer);
+          if (!independent) {
+            if (contract.constraints.requireIndependentReview) {
+              audit.record('independent_review_missing', contract.id, {
+                attempt: attemptNum,
+                implementer,
+                reviewer: review.reviewer,
+              });
+              throw new TaskAbortError(
+                `Ingen uavhengig gjennomgang: implementereren (${implementer}) gjennomgikk sin egen endring, og ingen sekundær leverandør (${contract.constraints.secondaryReviewers.join(', ')}) var tilgjengelig. Kjør "doctor" for detaljer.`
+              );
+            }
+            audit.record('independent_review_waived', contract.id, {
+              attempt: attemptNum,
+              implementer,
+              reviewer: review.reviewer,
+            });
           }
 
           const reviewOk = review.approved && !reviewHasBlockers(review);
@@ -504,11 +584,13 @@ async function executeTask(
         }
       } catch (err) {
         if (err instanceof TaskCancelledError) throw err;
-        if (err instanceof ScopeAbortError) {
+        if (err instanceof TaskAbortError) {
           attempt.failureReason = err.message.slice(0, 4000);
           attempt.finishedAt = nowIso();
           await removeWorktree(config, worktree).catch(() => undefined);
-          await deleteLocalBranch(config, worktree.branch).catch(() => undefined);
+          if (!err.quarantine) {
+            await deleteLocalBranch(config, worktree.branch).catch(() => undefined);
+          }
           setPhase('failed');
           audit.record('task_failed', contract.id, { reason: attempt.failureReason });
           return state;
@@ -558,7 +640,23 @@ async function executeTask(
       setPhase('pr_created');
       audit.record('pr_created', contract.id, { url: pr.htmlUrl, number: pr.number });
     } catch (err) {
-      if (isScopeError(err)) {
+      if (err instanceof SecretsDetectedError) {
+        // Hemmelighet i commitene eller PR-teksten: ingenting er pushet eller opprettet.
+        // Grenen beholdes lokalt i karantene.
+        successAttempt.failureReason =
+          `${err.message} Grenen ${successWorktree.branch} er beholdt lokalt i karantene.`.slice(
+            0,
+            4000
+          );
+        audit.record('secret_detected', contract.id, {
+          attempt: successAttempt.attempt,
+          stage: err.stage,
+          patterns: err.patterns,
+          quarantinedBranch: successWorktree.branch,
+        });
+        setPhase('failed');
+        audit.record('task_failed', contract.id, { reason: successAttempt.failureReason });
+      } else if (isScopeError(err)) {
         // Brudd oppdaget rett før push: ingenting er pushet, oppgaven feiler.
         successAttempt.failureReason = `Scope-vakt før push: ${err.message}`.slice(0, 4000);
         audit.record('scope_violation', contract.id, {

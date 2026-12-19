@@ -7,6 +7,19 @@ import { z } from 'zod';
 export const TASK_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,61}[a-z0-9]$/;
 
 /**
+ * En eksplisitt, relativ filsti uten jokertegn. Brukes for `allowProtectedPaths`: en
+ * beskyttet fil skal tillates én og én, ikke med et mønster som `**`.
+ */
+function isExplicitRelativePath(p: string): boolean {
+  return (
+    !/[*?[\]{}\\]/.test(p) &&
+    !p.startsWith('/') &&
+    !p.startsWith('./') &&
+    !p.split('/').some((seg) => seg === '' || seg === '.' || seg === '..')
+  );
+}
+
+/**
  * Oppgavekontrakt — enkelt kilde til sannhet for hva en agent-kjøring skal gjøre.
  * Lastes fra YAML (tasks/*.yaml) og valideres strengt før noe kjøres.
  *
@@ -23,6 +36,25 @@ export const taskContractSchema = z.object({
     description: z.string().min(1),
     allowedPaths: z.array(z.string().min(1)).min(1),
     disallowedPaths: z.array(z.string().min(1)).default([]),
+    /**
+     * Beskyttede filer (se PROTECTED_GLOBS i security/scope.ts: manifester, låsefiler,
+     * bygg-, test- og lintkonfigurasjon) agenten får endre i denne oppgaven. Eksakte
+     * stier, ingen jokertegn. Hard-blokkerte stier kan aldri tillates.
+     */
+    allowProtectedPaths: z
+      .array(
+        z
+          .string()
+          .min(1)
+          .refine(isExplicitRelativePath, 'allowProtectedPaths må være eksakte relative stier')
+      )
+      .default([]),
+    /**
+     * Filer som skal være uendret (glob), typisk testene som verifiserer oppgaven. En fil
+     * som finnes i basen og matcher, kan ikke endres, slettes eller få ny modus. Nye
+     * filer som matcher, er tillatt.
+     */
+    immutablePaths: z.array(z.string().min(1)).default([]),
   }),
   acceptanceCriteria: z.array(z.string().min(1)).min(1),
   testRequirements: z.object({
@@ -49,6 +81,10 @@ export const taskContractSchema = z.object({
         .array(z.enum(['codex', 'gemini']))
         .min(1)
         .default(['codex', 'gemini']),
+      // Gjennomgang fra en annen leverandør enn implementereren er påkrevd før PR. Er
+      // ingen slik gjennomgang tilgjengelig, feiler oppgaven. `false` tillater PR uten
+      // uavhengig gjennomgang; det auditeres.
+      requireIndependentReview: z.boolean().default(true),
     })
     .prefault({}),
   git: z

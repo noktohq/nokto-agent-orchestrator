@@ -18,7 +18,13 @@ function fakeState(id: string, phase: TaskState['phase'] = 'created'): TaskState
       id,
       title: 'Test',
       goal: 'Test',
-      scope: { description: 'x', allowedPaths: ['a/**'], disallowedPaths: [] },
+      scope: {
+        description: 'x',
+        allowedPaths: ['a/**'],
+        disallowedPaths: [],
+        allowProtectedPaths: [],
+        immutablePaths: [],
+      },
       acceptanceCriteria: ['x'],
       testRequirements: { commands: ['pnpm run lint'], mustPass: true },
       constraints: {
@@ -27,6 +33,7 @@ function fakeState(id: string, phase: TaskState['phase'] = 'created'): TaskState
         allowedImplementers: ['codex', 'claude'],
         reviewers: ['claude', 'gemini'],
         secondaryReviewers: ['codex', 'gemini'],
+        requireIndependentReview: true,
       },
       git: { baseBranch: 'main', branchPrefix: 'agent/' },
       metadata: { labels: [] },

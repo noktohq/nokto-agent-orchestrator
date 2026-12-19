@@ -14,7 +14,7 @@ The system is built and used in production by [Nokto](https://nokto.no). Missing
    Claude creates an implementation plan with read-only access and without modifying files.
 
 2. **Validation**
-   The plan is checked using static controls for allowed paths, hard-blocked areas, and secrets. It can also be evaluated by a language model against custom quality profiles through `AGENT_PROFILE_FILES`.
+   The plan is checked using static controls for allowed paths, hard-blocked areas, protected files, and secrets. It can also be evaluated by a language model against custom quality profiles through `AGENT_PROFILE_FILES`.
 
 3. **Isolation**
    A separate Git worktree is created from a new branch using the naming format `agent/<id>-<attempt>`. Agents never work directly in the main working copy.
@@ -23,10 +23,10 @@ The system is built and used in production by [Nokto](https://nokto.no). Missing
    Codex is the primary implementer. Claude is used when the Codex CLI is not installed; a Codex run that fails is not retried with Claude. Permitted implementation agents are controlled by `allowedImplementers` in the task contract.
 
 5. **Code review**
-   The diff is reviewed independently by the first available provider in the task's `reviewers` list — Claude by default, with Gemini (through the Google GenAI SDK) as fallback when the Claude CLI is unavailable. The reviewer receives access only to the change itself, not the implementer's own summary.
+   The diff is reviewed independently by the first available provider in the task's `reviewers` list — Claude by default, with Gemini (through the Google GenAI SDK) as fallback when the Claude CLI is unavailable. The reviewer receives the exact base-to-head diff that passed the scope guard and the secret scan, not the implementer's own summary. Review fails closed: output that cannot be parsed or has the wrong shape, an unknown severity, a `blocker` or `major` finding, or a failed diff read rejects the change. An empty diff or a diff over 100,000 characters is rejected, never truncated.
 
 6. **Secondary review**
-   An additional review is performed when Claude implemented the change, or when the primary review identified material findings. The provider is the first available in `secondaryReviewers` — Codex in a read-only sandbox by default, with Gemini as fallback when the Codex CLI is not installed. If no secondary provider is available, the pull request is still created. This is a known gap (A1 in `tests/orchestrator/knownGaps.test.ts`).
+   An additional review is performed when Claude implemented the change, or when the primary review identified material findings. The provider is the first available in `secondaryReviewers` — Codex in a read-only sandbox by default, with Gemini as fallback when the Codex CLI is not installed. At least one review must come from a provider other than the implementer. If none does, the task fails before verification and nothing is pushed (`constraints.requireIndependentReview`, default `true`). Setting it to `false` lets the task continue and records `independent_review_waived` in the audit log.
 
 7. **Verification**
    The commands in `testRequirements.commands` are executed in the worktree through an explicit command allowlist.
@@ -38,7 +38,7 @@ The system is built and used in production by [Nokto](https://nokto.no). Missing
    Steps 4–7 are repeated after corrections. The number of additional attempts is limited by `maxRetries`.
 
 10. **Pull request**
-    The diff is scanned for secrets, pushed, and opened as a pull request with a complete report containing the implementation plan, review findings, and verification results. The change must be merged by a human.
+    Every commit (patch, message and author) is scanned for secrets again, and so are the pull-request title, body and labels. Only then is the branch pushed and opened as a pull request with a complete report containing the implementation plan, review findings, and verification results. The change must be merged by a human.
 
 State is stored atomically after each step and validated against a schema when it is loaded. `resume` reuses an approved plan and starts a new implementation attempt. It does not continue from the exact step where the run stopped, and the worktree of the interrupted attempt is not removed automatically (see [RUNBOOK.md](RUNBOOK.md)).
 
@@ -61,9 +61,9 @@ limitations, and for how the scope and push guards work.
 | Force-push blocking                                    | Rejects `--force` and `--force-with-lease`                                                                                                                                                                                                            |
 | Main branch protection                                 | Pushes only reach explicit branches under the agent prefix; `main`, `master`, `baseBranch` and `origin/HEAD` are blocked                                                                                                                              |
 | Base-branch preflight                                  | `run` and `resume` stop unless the base branch requires a pull request with at least one approval and blocks force-push. A missing token or unreadable protection fails closed. `--allow-unprotected-base` overrides and is recorded in the audit log |
-| Scope guard on the actual diff                         | Changed, deleted, renamed and untracked files, and every commit on its own, are checked against `allowedPaths`/`disallowedPaths` before review and before push                                                                                        |
+| Scope guard on the actual diff                         | Changed, deleted, renamed and untracked files, and every commit on its own, are checked before review and before push against the hard block, `allowedPaths`/`disallowedPaths`, protected files and `immutablePaths`                                  |
 | Worktree requirement                                   | Rejects mutating Git operations outside an isolated worktree                                                                                                                                                                                          |
-| Secret scanning                                        | Scans plans and diffs and blocks pull-request creation when secrets are detected. Coverage is limited: 2 of the 11 secret formats in `tests/security/knownGaps.test.ts` are detected                                                                  |
+| Secret scanning                                        | Scans the plan, every commit before review and again before push (patch, message, author), and the pull-request text. A hit fails the task and keeps the branch locally in quarantine. Detects the 11 formats in `tests/security/secretScan.test.ts`  |
 | Audit-log redaction                                    | Removes secrets before events are stored                                                                                                                                                                                                              |
 | Sandbox hard block                                     | Rejects the Codex `danger-full-access` configuration during loading, regardless of environment variables                                                                                                                                              |
 | Runtime environment verification                       | `doctor` checks the actual binaries and never assumes that a provider or dependency is available. It also reports whether the installed `claude` and `codex` versions are the contract-tested ones                                                    |
@@ -240,21 +240,26 @@ Tasks are defined as YAML or JSON files and validated against a strict Zod schem
 
 See `tasks/example.yaml` for a complete example.
 
-| Field                             | Purpose                                                                    |
-| --------------------------------- | -------------------------------------------------------------------------- |
-| `scope.allowedPaths`              | Glob patterns for files and directories agents are permitted to modify     |
-| `scope.disallowedPaths`           | Glob patterns for files and directories that are always blocked            |
-| `acceptanceCriteria`              | Requirements used to evaluate the implementation plan, review, and result  |
-| `testRequirements.commands`       | Commands executed through the allowlist during verification                |
-| `constraints.maxRetries`          | Maximum number of correction attempts                                      |
-| `constraints.timeoutMinutes`      | Currently used only as the timeout per verification command (minimum 60 s) |
-| `constraints.allowedImplementers` | Implementation agents that may be used                                     |
-| `constraints.reviewers`           | Review providers in order of preference (`claude`, `gemini`)               |
-| `constraints.secondaryReviewers`  | Secondary-review providers in order of preference (`codex`, `gemini`)      |
-| `git.baseBranch`                  | Branch from which the worktree is created                                  |
-| `git.branchPrefix`                | Prefix used for task branches                                              |
+| Field                                  | Purpose                                                                               |
+| -------------------------------------- | ------------------------------------------------------------------------------------- |
+| `scope.allowedPaths`                   | Glob patterns for files and directories agents are permitted to modify                |
+| `scope.disallowedPaths`                | Glob patterns for files and directories that are always blocked                       |
+| `scope.allowProtectedPaths`            | Exact relative paths of protected files the task may change (no globs)                |
+| `scope.immutablePaths`                 | Globs for existing files that must not be changed, deleted or chmod-ed                |
+| `acceptanceCriteria`                   | Requirements used to evaluate the implementation plan, review, and result             |
+| `testRequirements.commands`            | Commands executed through the allowlist during verification                           |
+| `constraints.maxRetries`               | Maximum number of correction attempts                                                 |
+| `constraints.timeoutMinutes`           | Currently used only as the timeout per verification command (minimum 60 s)            |
+| `constraints.allowedImplementers`      | Implementation agents that may be used                                                |
+| `constraints.reviewers`                | Review providers in order of preference (`claude`, `gemini`)                          |
+| `constraints.secondaryReviewers`       | Secondary-review providers in order of preference (`codex`, `gemini`)                 |
+| `constraints.requireIndependentReview` | Fail when no review comes from another provider than the implementer (default `true`) |
+| `git.baseBranch`                       | Branch from which the worktree is created                                             |
+| `git.branchPrefix`                     | Prefix used for task branches                                                         |
 
 Plans outside the permitted scope are rejected. The same path policy is enforced on the implementer's actual diff after every attempt and again right before push; a breach fails the task and nothing is pushed.
+
+The path policy has three levels. Hard-blocked paths (CI configuration, agent instructions and configuration, IDE and dev-container settings, Git hooks, package-manager configuration, secret-scanner configuration, key and secret files, and Git metadata) cannot be opened by any contract field. Protected files (package manifests and lockfiles, build, test and lint configuration, Dockerfiles and compose files) are blocked unless the exact path is listed in `scope.allowProtectedPaths`. Files matching `scope.immutablePaths` that exist on the base branch must be unchanged in the net diff; new files are allowed.
 
 ## Testing
 
@@ -274,7 +279,7 @@ Run the complete validation chain:
 pnpm run lint && pnpm run format:check && pnpm run typecheck && pnpm run test && pnpm run build
 ```
 
-The suite has 303 tests in 27 files: 251 pass, 43 are expected failures that document known gaps (`it.fails`), and 9 are skipped because they need real provider binaries or paid calls.
+The suite has 336 tests in 27 files: 316 pass, 11 are expected failures that document known gaps (`it.fails`), and 9 are skipped because they need real provider binaries or paid calls.
 
 The worktree-isolation and verification tests use real Git repositories in temporary directories, not mocks.
 
@@ -303,7 +308,7 @@ Directly observed by running the commands below against this repository:
 | `pnpm run lint`                                   | Clean (ESLint)                                              |
 | `pnpm run format:check`                           | Clean (Prettier)                                            |
 | `pnpm run typecheck`                              | Clean (`tsc --noEmit`)                                      |
-| `pnpm run test`                                   | 251 passed, 43 expected failures, 9 skipped (27 test files) |
+| `pnpm run test`                                   | 316 passed, 11 expected failures, 9 skipped (27 test files) |
 | CLI contract test (claude 2.1.352, codex 0.179.0) | 8 passed                                                    |
 | `pnpm run build`                                  | Succeeds                                                    |
 | `pnpm audit --prod --audit-level=high`            | No known vulnerabilities (see [SECURITY.md](SECURITY.md))   |

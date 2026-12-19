@@ -41,7 +41,13 @@ describe('secondaryReviewCode — leverandørvalg', () => {
       id: 'secondary-test',
       title: 'x',
       goal: 'x',
-      scope: { description: 'x', allowedPaths: ['a/**'], disallowedPaths: [] },
+      scope: {
+        description: 'x',
+        allowedPaths: ['a/**'],
+        disallowedPaths: [],
+        allowProtectedPaths: [],
+        immutablePaths: [],
+      },
       acceptanceCriteria: ['x'],
       testRequirements: { commands: ['pnpm run lint'], mustPass: true },
       constraints: {
@@ -50,6 +56,7 @@ describe('secondaryReviewCode — leverandørvalg', () => {
         allowedImplementers: ['claude'],
         reviewers: ['claude', 'gemini'],
         secondaryReviewers: ['codex', 'gemini'],
+        requireIndependentReview: true,
       },
       git: { baseBranch: 'main', branchPrefix: 'agent/' },
       metadata: { labels: [] },

@@ -15,6 +15,7 @@ const { MAX_CAPTURE_BYTES } = await import('../../src/providers/exec.js');
 const {
   assertDiffWithinScope,
   checkPathAgainstScope,
+  immutableViolations,
   isHardBlockedPath,
   ScopeInspectionError,
   ScopeViolationError,
@@ -88,7 +89,13 @@ function contract() {
     id: 'scope-mock',
     title: 'x',
     goal: 'x',
-    scope: { description: 'x', allowedPaths: ['src/**'], disallowedPaths: [] },
+    scope: {
+      description: 'x',
+      allowedPaths: ['src/**'],
+      disallowedPaths: [],
+      allowProtectedPaths: [],
+      immutablePaths: [],
+    },
     acceptanceCriteria: ['x'],
     testRequirements: { commands: ['pnpm run lint'], mustPass: true },
     constraints: {
@@ -97,6 +104,7 @@ function contract() {
       allowedImplementers: ['claude' as const],
       reviewers: ['claude' as const, 'gemini' as const],
       secondaryReviewers: ['codex' as const, 'gemini' as const],
+      requireIndependentReview: true,
     },
     git: { baseBranch: 'main', branchPrefix: 'agent/' },
     metadata: { labels: [] },
@@ -210,6 +218,130 @@ describe('path-policy: store/små bokstaver, Unicode og nye hard-blokker', () =>
     }
     expect(isHardBlockedPath('src/env.ts')).toBe(false);
     expect(isHardBlockedPath('docs/README.md')).toBe(false);
+  });
+});
+
+describe('P0-7 / S10: utvidet hard-blokkliste og beskyttede stier', () => {
+  const everything = { allowedPaths: ['**'], disallowedPaths: [] };
+
+  // Probe SCOPE fra revisjonen: alle var tillatt med allowedPaths ["**"].
+  const probeScope = [
+    '.claude/settings.json',
+    '.mcp.json',
+    'CLAUDE.md',
+    'AGENTS.md',
+    '.gitlab-ci.yml',
+    '.circleci/config.yml',
+    'Jenkinsfile',
+    'azure-pipelines.yml',
+    'package.json',
+    '.vscode/tasks.json',
+    '.devcontainer/devcontainer.json',
+    'Dockerfile',
+    '.pre-commit-config.yaml',
+    '.yarnrc.yml',
+    'pnpm-workspace.yaml',
+    '.gitlab/CODEOWNERS',
+    'deploy/secrets.yaml',
+    'id_rsa',
+    'service-account.json',
+  ];
+  for (const path of probeScope) {
+    it(`avviser ${path} med allowedPaths ["**"]`, () => {
+      expect(checkPathAgainstScope(path, everything)).not.toEqual([]);
+    });
+  }
+
+  it('hard-blokkerer agentinstruksjoner også i undermapper og uansett store/små bokstaver', () => {
+    for (const p of [
+      'packages/api/CLAUDE.md',
+      'claude.md',
+      'apps/web/AGENTS.md',
+      'GEMINI.md',
+      'sub/.mcp.json',
+      '.codex/config.toml',
+      '.cursor/rules/a.mdc',
+      '.cursorrules',
+      '.idea/runConfigurations/x.xml',
+      '.envrc',
+      '.gitleaks.toml',
+      '.gitleaksignore',
+      '.pnpmfile.cjs',
+      '.yarn/plugins/x.cjs',
+      'lefthook.yml',
+      'certs/server.pem',
+      'keys/deploy.key',
+      'home/.ssh/authorized_keys',
+      'gcp-credentials.json',
+      '.netrc',
+    ]) {
+      expect(isHardBlockedPath(p), p).toBe(true);
+    }
+    for (const p of ['src/claude.ts', 'docs/agents.md.bak', 'src/keys.ts', '.env.sample']) {
+      expect(isHardBlockedPath(p), p).toBe(false);
+    }
+  });
+
+  it('beskyttede stier gir regelen "protected", ikke "hard_blocked"', () => {
+    for (const p of [
+      'package.json',
+      'apps/web/package.json',
+      'pnpm-lock.yaml',
+      'yarn.lock',
+      'tsconfig.json',
+      'tsconfig.build.json',
+      'vitest.config.ts',
+      'eslint.config.js',
+      '.eslintrc.cjs',
+      'Makefile',
+      'Dockerfile',
+      'docker-compose.yml',
+      'pyproject.toml',
+      'conftest.py',
+    ]) {
+      expect(
+        checkPathAgainstScope(p, everything).map((v) => v.rule),
+        p
+      ).toEqual(['protected']);
+    }
+  });
+
+  it('allowProtectedPaths tillater bare de oppgitte filene', () => {
+    const scope = { ...everything, allowProtectedPaths: ['package.json'] };
+    expect(checkPathAgainstScope('package.json', scope)).toEqual([]);
+    expect(checkPathAgainstScope('apps/web/package.json', scope).map((v) => v.rule)).toEqual([
+      'protected',
+    ]);
+    expect(checkPathAgainstScope('pnpm-lock.yaml', scope).map((v) => v.rule)).toEqual([
+      'protected',
+    ]);
+  });
+
+  it('allowProtectedPaths kan ikke åpne en hard-blokkert sti', () => {
+    const scope = { ...everything, allowProtectedPaths: ['.npmrc', 'CLAUDE.md'] };
+    expect(checkPathAgainstScope('.npmrc', scope).map((v) => v.rule)).toEqual(['hard_blocked']);
+    expect(checkPathAgainstScope('CLAUDE.md', scope).map((v) => v.rule)).toEqual(['hard_blocked']);
+  });
+});
+
+describe('P0-7: immutableViolations', () => {
+  it('avviser filer som fantes i basen og matcher, men ikke nye filer', () => {
+    const entries = [
+      { srcMode: '100644', path: 'tests/a.test.ts' },
+      { srcMode: '000000', path: 'tests/ny.test.ts' },
+      { srcMode: '100644', path: 'src/a.ts' },
+      { srcMode: '100644', path: 'tests/a.test.ts' },
+    ];
+    expect(immutableViolations(entries, ['tests/**'])).toEqual([
+      expect.objectContaining({ path: 'tests/a.test.ts', rule: 'immutable' }),
+    ]);
+    expect(immutableViolations(entries, [])).toEqual([]);
+  });
+
+  it('matcher uten skille mellom store og små bokstaver', () => {
+    expect(
+      immutableViolations([{ srcMode: '100644', path: 'Tests/A.test.ts' }], ['tests/**'])
+    ).toHaveLength(1);
   });
 });
 

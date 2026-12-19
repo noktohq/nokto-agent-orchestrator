@@ -25,7 +25,13 @@ function contract(baseBranch = 'develop'): TaskContract {
     id: 'push-policy',
     title: 'x',
     goal: 'x',
-    scope: { description: 'x', allowedPaths: ['**'], disallowedPaths: [] },
+    scope: {
+      description: 'x',
+      allowedPaths: ['**'],
+      disallowedPaths: [],
+      allowProtectedPaths: [],
+      immutablePaths: [],
+    },
     acceptanceCriteria: ['x'],
     testRequirements: { commands: ['pnpm run lint'], mustPass: true },
     constraints: {
@@ -34,6 +40,7 @@ function contract(baseBranch = 'develop'): TaskContract {
       allowedImplementers: ['claude'],
       reviewers: ['claude', 'gemini'],
       secondaryReviewers: ['codex', 'gemini'],
+      requireIndependentReview: true,
     },
     git: { baseBranch, branchPrefix: 'agent/' },
     metadata: { labels: [] },

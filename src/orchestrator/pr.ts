@@ -9,18 +9,15 @@ import {
   assertBaseOnRemote,
   assertGitConfigUnchanged,
   GIT_SAFETY_ARGS,
-  inspectionGitEnv,
   remoteGitEnv,
 } from '../security/gitIntegrity.js';
 import { resolvePushPolicy } from '../security/pushPolicy.js';
-import { assertDiffWithinScope, ScopeInspectionError } from '../security/scope.js';
-import { scanForSecrets } from '../security/secretScan.js';
-import { FAITHFUL_DIFF_FLAGS } from './reviewer.js';
+import { assertDiffWithinScope } from '../security/scope.js';
+import { assertBranchFreeOfSecrets, assertTextFreeOfSecrets } from './secretGate.js';
 import type { OrchestratorConfig } from '../config.js';
 import type { ReviewResult, TaskContract, TaskPlan, VerifyResult } from '../types.js';
 import type { WorktreeHandle } from './worktree.js';
 
-export class SecretsInDiffError extends Error {}
 export class PushBlockedError extends Error {}
 
 const ORCHESTRATOR_LABEL = 'agent-orchestrator';
@@ -71,56 +68,11 @@ function buildPrBody(
     formatReview('Kodegjennomgang', review),
     formatReview('Sekundær kontroll', secondaryReview),
     formatVerify(verify),
-    `## Sikkerhet\nNettodiffen og hver commit er sjekket mot oppgavens scope (allowedPaths/disallowedPaths, hard-blokkerte stier, symlenker, submoduler, merges), og hver commit er skannet for hemmeligheter rett før push — ingen brudd. Base-commiten er bekreftet i remote-grenen. Kommandokjøring gikk gjennom allowlist og worktree-isolasjon.`,
+    `## Sikkerhet\nNettodiffen og hver commit er sjekket mot oppgavens scope (allowedPaths/disallowedPaths, hard-blokkerte og beskyttede stier, uforanderlige filer, symlenker, submoduler, merges). Hver commit (patch, melding og forfatter) er skannet for hemmeligheter før gjennomgang og rett før push, og PR-teksten før opprettelse — ingen funn. Base-commiten er bekreftet i remote-grenen. Kommandokjøring gikk gjennom allowlist og worktree-isolasjon.`,
     `---\nOpprettet automatisk av nokto-agent-orchestrator (oppgave-id: \`${contract.id}\`). Ingen automatisk merge.`,
   ]
     .filter(Boolean)
     .join('\n\n');
-}
-
-/**
- * Alle commits som pushes (base..head), hver med sin patch, slik git lagrer dem. En
- * hemmelighet som legges til i én commit og fjernes i en senere, havner også på remote.
- * Fail closed: git-feil eller output som kan være avkortet → ScopeInspectionError.
- */
-async function readCommitPatches(
-  worktreePath: string,
-  baseSha: string,
-  headSha: string
-): Promise<string> {
-  const res = await runCommand(
-    [
-      'git',
-      ...GIT_SAFETY_ARGS,
-      'log',
-      '-p',
-      '--format=commit %H',
-      ...FAITHFUL_DIFF_FLAGS,
-      `${baseSha}..${headSha}`,
-      '--',
-    ],
-    {
-      cwd: worktreePath,
-      repoRoot: worktreePath,
-      timeoutMs: 60_000,
-      readOnly: true,
-      env: inspectionGitEnv(),
-    }
-  );
-  if (!res.ok) {
-    throw new ScopeInspectionError(
-      `git log -p for hemmelighetsskanning feilet: ${res.stderr.trim().slice(0, 300)}`
-    );
-  }
-  if (res.stdoutTruncated === true) {
-    throw new ScopeInspectionError(
-      'Patchene er for store til å skannes fullstendig for hemmeligheter — push stoppet.'
-    );
-  }
-  if (res.stdout.trim() === '') {
-    throw new ScopeInspectionError('Fant ingen commits å skanne — push stoppet.');
-  }
-  return res.stdout;
 }
 
 export interface CreateTaskPrOptions {
@@ -144,7 +96,8 @@ export interface CreateTaskPrResult {
  * 2. git-konfigurasjonen må være uendret siden før agenten kjørte (når oppgitt),
  * 3. base-commiten må finnes i remote-grenen (hentet med orkestratorens egen refspec),
  *    så pushen ikke tar med commits vakten ikke har sett,
- * 4. hver commit som pushes skannes for hemmeligheter.
+ * 4. hver commit som pushes (patch, melding, forfatter) skannes for hemmeligheter,
+ * 5. PR-tittel, -tekst og etiketter skannes for hemmeligheter.
  *
  * Alle blokkerer hardt. Pushen sender nøyaktig den sjekkede commiten til
  * `refs/heads/<agentgren>`, med hooks av og push-policyen håndhevet. Oppretter ALDRI
@@ -169,13 +122,17 @@ export async function createTaskPullRequest(
   }
   await assertBaseOnRemote(config, contract.id, contract.git.baseBranch, scope.baseSha);
 
-  const patches = await readCommitPatches(worktree.path, scope.baseSha, scope.headSha);
-  const secretHits = scanForSecrets(patches);
-  if (secretHits.length > 0) {
-    throw new SecretsInDiffError(
-      `Diffen inneholder mulige hemmeligheter (${secretHits.map((m) => m.patternName).join(', ')}) — PR blokkert.`
-    );
-  }
+  // Kaster SecretsDetectedError (ingenting pushes) eller ScopeInspectionError.
+  await assertBranchFreeOfSecrets(worktree.path, scope.baseSha, scope.headSha, 'before_push');
+
+  const title = `[agent] ${contract.title}`;
+  const body = buildPrBody(contract, plan, review, secondaryReview, verify);
+  const labels = ['agent-generated', ...contract.metadata.labels];
+  assertTextFreeOfSecrets(
+    [title, body, labels.join(', ')].join('\n\n'),
+    'PR-tittel, -tekst og etiketter',
+    'pr_text'
+  );
 
   const pushPolicy = await resolvePushPolicy(config, contract);
 
@@ -208,17 +165,16 @@ export async function createTaskPullRequest(
   }
 
   const ref = await resolveRepoRef(config);
-  const labels = ['agent-generated', ...contract.metadata.labels];
 
   await ensureLabelExists(config, ref, ORCHESTRATOR_LABEL, ORCHESTRATOR_LABEL_COLOR).catch(
     () => undefined
   );
 
   const pr = await createPullRequest(config, ref, {
-    title: `[agent] ${contract.title}`,
+    title,
     head: worktree.branch,
     base: contract.git.baseBranch,
-    body: buildPrBody(contract, plan, review, secondaryReview, verify),
+    body,
     draft: false,
   });
 

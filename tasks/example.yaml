@@ -14,6 +14,12 @@ scope:
     - 'README.md'
   disallowedPaths:
     - 'src/**'
+  # Beskyttede filer (manifester, låsefiler, bygg-, test- og lintkonfigurasjon,
+  # Dockerfiler) kan bare endres når den eksakte stien står her. Ingen glob.
+  allowProtectedPaths: []
+  # Eksisterende filer som ikke kan endres, slettes eller få endret modus.
+  immutablePaths:
+    - 'LICENSE'
 
 acceptanceCriteria:
   - "README.md inneholder en '## Hurtigeksempel'-seksjon"
@@ -40,6 +46,9 @@ constraints:
   secondaryReviewers:
     - codex
     - gemini
+  # Minst én gjennomgang må komme fra en annen leverandør enn implementereren.
+  # false lar oppgaven fortsette uten, og registreres i auditloggen.
+  requireIndependentReview: true
 
 git:
   baseBranch: main

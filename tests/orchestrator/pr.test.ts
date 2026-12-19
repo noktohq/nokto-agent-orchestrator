@@ -41,15 +41,21 @@ vi.mock('../../src/security/pushPolicy.js', () => ({
 const { ScopeViolationError, ScopeInspectionError } = await import('../../src/security/scope.js');
 const { GitIntegrityError } = await import('../../src/security/gitIntegrity.js');
 const { assertCommandAllowed } = await import('../../src/security/allowlist.js');
-const { createTaskPullRequest, SecretsInDiffError, PushBlockedError } =
-  await import('../../src/orchestrator/pr.js');
+const { createTaskPullRequest, PushBlockedError } = await import('../../src/orchestrator/pr.js');
+const { SecretsDetectedError } = await import('../../src/orchestrator/secretGate.js');
 
 function contract() {
   return {
     id: 'pr-test',
     title: 'PR test',
     goal: 'x',
-    scope: { description: 'x', allowedPaths: ['a/**'], disallowedPaths: [] },
+    scope: {
+      description: 'x',
+      allowedPaths: ['a/**'],
+      disallowedPaths: [],
+      allowProtectedPaths: [],
+      immutablePaths: [],
+    },
     acceptanceCriteria: ['x'],
     testRequirements: { commands: ['pnpm run lint'], mustPass: true },
     constraints: {
@@ -58,6 +64,7 @@ function contract() {
       allowedImplementers: ['claude' as const],
       reviewers: ['claude' as const, 'gemini' as const],
       secondaryReviewers: ['codex' as const, 'gemini' as const],
+      requireIndependentReview: true,
     },
     git: { baseBranch: 'main', branchPrefix: 'agent/' },
     metadata: { labels: ['label-x'] },
@@ -115,8 +122,37 @@ describe('createTaskPullRequest', () => {
 
     await expect(
       createTaskPullRequest(fakeConfig(), contract(), plan, review, null, verify, worktree)
-    ).rejects.toThrow(SecretsInDiffError);
+    ).rejects.toThrow(SecretsDetectedError);
 
+    expect(runCommandMock).toHaveBeenCalledTimes(1);
+    expect(createPullRequestMock).not.toHaveBeenCalled();
+  });
+
+  it('P0-5: blokkerer før push når PR-teksten inneholder noe som ligner en hemmelighet', async () => {
+    runCommandMock.mockResolvedValueOnce({
+      ok: true,
+      exitCode: 0,
+      stdout: '+ helt vanlig kode',
+      stderr: '',
+      durationMs: 5,
+      timedOut: false,
+    });
+    const c = contract();
+    c.goal = 'Bruk nøkkelen npm_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8 i oppsettet.';
+
+    const err = await createTaskPullRequest(
+      fakeConfig(),
+      c,
+      plan,
+      review,
+      null,
+      verify,
+      worktree
+    ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SecretsDetectedError);
+    expect((err as InstanceType<typeof SecretsDetectedError>).stage).toBe('pr_text');
+    expect((err as Error).message).not.toContain('a1B2c3D4');
+    // Bare skanningen kjørte: ingen push, ingen PR.
     expect(runCommandMock).toHaveBeenCalledTimes(1);
     expect(createPullRequestMock).not.toHaveBeenCalled();
   });
