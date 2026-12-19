@@ -1,9 +1,10 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { runVerify, tokenizeCommand } from '../../src/orchestrator/verifier.js';
+import { HostRunner } from '../../src/sandbox/runner.js';
 import type { TaskContract } from '../../src/types.js';
 
 describe('tokenizeCommand', () => {
@@ -58,15 +59,20 @@ function baseContract(commands: string[]): TaskContract {
   };
 }
 
-describe('runVerify (ekte kommandokjøring)', () => {
+describe('runVerify (ekte kommandokjøring på verten)', () => {
   let dir: string;
+  let runner: HostRunner;
 
   beforeEach(() => {
     dir = mkdtempSync(resolve(tmpdir(), 'nokto-verify-'));
     execFileSync('git', ['init', '--initial-branch=main'], { cwd: dir });
+    writeFileSync(resolve(dir, 'fail.js'), 'process.exit(1);\n');
+    writeFileSync(resolve(dir, 'env.js'), 'process.stdout.write(JSON.stringify(process.env));\n');
+    runner = new HostRunner(config);
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await runner.close();
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -93,30 +99,56 @@ describe('runVerify (ekte kommandokjøring)', () => {
   };
 
   it('rapporterer passed=true når alle kommandoer lykkes', async () => {
-    const result = await runVerify(config, baseContract(['git status']), dir);
+    const result = await runVerify(config, baseContract(['git status']), dir, runner);
     expect(result.passed).toBe(true);
     expect(result.commands[0]?.passed).toBe(true);
   });
 
   it('rapporterer passed=false når en kommando feiler', async () => {
-    const result = await runVerify(config, baseContract(['node -e "process.exit(1)"']), dir);
+    const result = await runVerify(config, baseContract(['node fail.js']), dir, runner);
     expect(result.passed).toBe(false);
     expect(result.commands[0]?.passed).toBe(false);
     expect(result.commands[0]?.exitCode).toBe(1);
   });
 
   it('mustPass=false gir passed=true selv om en kommando feiler', async () => {
-    const contract = baseContract(['node -e "process.exit(1)"']);
+    const contract = baseContract(['node fail.js']);
     contract.testRequirements.mustPass = false;
-    const result = await runVerify(config, contract, dir);
+    const result = await runVerify(config, contract, dir, runner);
     expect(result.passed).toBe(true);
     expect(result.commands[0]?.passed).toBe(false);
   });
 
   it('blokkerer kommandoer som ikke er på allowlisten i stedet for å kjøre dem', async () => {
-    const result = await runVerify(config, baseContract(['rm -rf /tmp/whatever']), dir);
+    const result = await runVerify(config, baseContract(['rm -rf /tmp/whatever']), dir, runner);
     expect(result.passed).toBe(false);
     expect(result.commands[0]?.passed).toBe(false);
     expect(result.commands[0]?.stderrTail).toContain('ikke på allowlisten');
+  });
+
+  it('S3: kommandoene får allowlist-miljø og tom HOME, ikke orkestratorens hemmeligheter', async () => {
+    const secrets = {
+      AWS_SECRET_ACCESS_KEY: 'aws-' + 'verdi',
+      DATABASE_URL: 'postgres://u:' + 'p@db/x',
+      FOO_API_KEY: 'foo-' + 'verdi',
+      GITHUB_TOKEN: 'gh-' + 'verdi',
+    };
+    const saved = Object.fromEntries(Object.keys(secrets).map((k) => [k, process.env[k]]));
+    Object.assign(process.env, secrets);
+    try {
+      const result = await runVerify(config, baseContract(['node env.js']), dir, runner);
+      expect(result.passed).toBe(true);
+      const env = JSON.parse(result.commands[0]?.stdoutTail ?? '{}') as Record<string, string>;
+      for (const name of Object.keys(secrets)) expect(env[name]).toBeUndefined();
+      expect(env.CI).toBe('1');
+      expect(env.PATH).toBe(process.env.PATH);
+      expect(env.HOME).not.toBe(process.env.HOME);
+      expect(readdirSync(env.HOME ?? '/nonexistent')).toEqual([]);
+    } finally {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
   });
 });

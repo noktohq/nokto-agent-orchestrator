@@ -1,6 +1,6 @@
 import { runClaude } from '../providers/claude.js';
 import { runCodex } from '../providers/codex.js';
-import { runDoctor } from '../providers/detect.js';
+import type { Runner, RunnerKind } from '../sandbox/runner.js';
 import type { OrchestratorConfig } from '../config.js';
 import type { ProviderName, TaskContract, TaskPlan } from '../types.js';
 
@@ -13,7 +13,7 @@ export interface ImplementationOutcome {
   stderrTail: string;
 }
 
-export const IMPLEMENTER_ALLOWED_TOOLS = [
+const BASE_ALLOWED_TOOLS = [
   'Read',
   'Write',
   'Edit',
@@ -22,22 +22,34 @@ export const IMPLEMENTER_ALLOWED_TOOLS = [
   'Bash(git *)',
   'Bash(pnpm *)',
   'Bash(npm *)',
-  'Bash(node *)',
   'Bash(tsc *)',
-  'Bash(python3 *)',
 ];
 
 /**
+ * Verktøyene implementereren får. `node` og `python3` er bare med i sandboxen: på verten
+ * gir de vilkårlig kode med orkestratorens rettigheter uten noe lag imellom. `pnpm`/`npm`
+ * kan fortsatt kjøre scripts på verten; derfor krever vertsmodus `--unsafe-host`.
+ */
+export function implementerAllowedTools(kind: RunnerKind): string[] {
+  return kind === 'docker'
+    ? [...BASE_ALLOWED_TOOLS, 'Bash(node *)', 'Bash(python3 *)']
+    : [...BASE_ALLOWED_TOOLS];
+}
+
+/**
  * Git-operasjoner implementereren aldri får kjøre: push (det gjør orkestratoren etter
- * vaktene), og alt som endrer delt git-tilstand orkestratorens egne git-kall leser
- * (konfig, remotes, refs, replace-objekter). Globale opsjoner (`git -c …`, `git -C …`)
- * er sperret så de ikke kan brukes til å skjule subkommandoen. Dette er et ekstra lag:
- * `node`/`python3` kan fortsatt skrive i .git direkte, så orkestratoren stoler ikke på
- * det (se SECURITY.md).
+ * vaktene), legitimasjon og pakking av repoet (`credential`, `send-pack`, `bundle`), og
+ * alt som endrer delt git-tilstand orkestratorens egne git-kall leser (konfig, remotes,
+ * refs, replace-objekter). Globale opsjoner (`git -c …`, `git -C …`) er sperret så de ikke
+ * kan skjule subkommandoen. I sandboxen er git-katalogen dessuten skrivebeskyttet og uten
+ * legitimasjon; på verten er dette eneste lag (se SECURITY.md).
  */
 export const IMPLEMENTER_DISALLOWED_TOOLS = [
   'Bash(git push *)',
   'Bash(git push)',
+  'Bash(git credential*)',
+  'Bash(git send-pack*)',
+  'Bash(git bundle*)',
   'Bash(git config *)',
   'Bash(git remote *)',
   'Bash(git update-ref *)',
@@ -78,7 +90,7 @@ function buildImplementationPrompt(
     feedback
       ? `Dette er et NYTT FORSØK. Forrige forsøk feilet. Rett følgende konkret:\n${feedback}`
       : '',
-    `Kommit endringene dine med en beskrivende commit-melding når du er ferdig.`,
+    `Ikke commit. Orkestratoren committer alle endringer i worktreet når du er ferdig, og sjekker dem mot scope før noe annet skjer.`,
     `Ikke push. Ikke opprett pull request. Det gjør orkestratoren.`,
   ]
     .filter(Boolean)
@@ -87,19 +99,20 @@ function buildImplementationPrompt(
 
 /**
  * Ruter implementeringen til en tilgjengelig leverandør fra
- * contract.constraints.allowedImplementers, i prioritert rekkefølge.
- * Kaster NoImplementerAvailableError dersom ingen av de tillatte
- * leverandørene faktisk er installert — later ALDRI som suksess.
+ * contract.constraints.allowedImplementers, i prioritert rekkefølge, og kjører den i
+ * `runner` (Docker-sandboxen, eller verten med --unsafe-host). Tilgjengelighet sjekkes der
+ * agenten faktisk kjører. Kaster NoImplementerAvailableError dersom ingen av de tillatte
+ * leverandørene finnes — later ALDRI som suksess.
  */
 export async function implementTask(
   config: OrchestratorConfig,
   contract: TaskContract,
   plan: TaskPlan,
   worktreePath: string,
+  runner: Runner,
   feedback?: string
 ): Promise<ImplementationOutcome> {
-  const doctor = await runDoctor(config);
-  const available = new Set(doctor.filter((d) => d.available).map((d) => d.provider));
+  const available: Set<ProviderName> = await runner.availableAgents();
 
   const prompt = buildImplementationPrompt(contract, plan, feedback);
 
@@ -111,6 +124,7 @@ export async function implementTask(
         cwd: worktreePath,
         repoRoot: config.repoRoot,
         sandboxOverride: 'workspace-write',
+        runner,
       });
       return {
         ok: res.ok,
@@ -125,8 +139,9 @@ export async function implementTask(
         cwd: worktreePath,
         repoRoot: worktreePath,
         permissionMode: 'acceptEdits',
-        allowedTools: IMPLEMENTER_ALLOWED_TOOLS,
+        allowedTools: implementerAllowedTools(runner.kind),
         disallowedTools: IMPLEMENTER_DISALLOWED_TOOLS,
+        runner,
       });
       return {
         ok: res.ok,
@@ -138,6 +153,6 @@ export async function implementTask(
   }
 
   throw new NoImplementerAvailableError(
-    `Ingen av de tillatte implementeringsleverandørene (${contract.constraints.allowedImplementers.join(', ')}) er tilgjengelig. Kjør "doctor" for detaljer.`
+    `Ingen av de tillatte implementeringsleverandørene (${contract.constraints.allowedImplementers.join(', ')}) er tilgjengelig ${runner.kind === 'docker' ? 'i sandbox-imaget' : 'på verten'}. Kjør "doctor" for detaljer.`
   );
 }

@@ -13,6 +13,8 @@ export interface RunOptions {
   env?: NodeJS.ProcessEnv;
   input?: string;
   readOnly?: boolean;
+  /** Orkestratorens egne git-mutasjoner i repo-roten (worktree, branch -D, fetch). Se CommandContext. */
+  internalMutation?: boolean;
   /** Push-regler (beskyttede grener, grenprefiks) for `git push`. Se PushPolicy. */
   pushPolicy?: PushPolicy;
   /** Skip allowlist-sjekk — brukes kun for provider-binærer (claude/codex) som ikke er git/pnpm/etc. */
@@ -124,6 +126,7 @@ export async function runCommand(
       cwd: opts.cwd,
       repoRoot: opts.repoRoot,
       ...(opts.readOnly !== undefined ? { readOnly: opts.readOnly } : {}),
+      ...(opts.internalMutation !== undefined ? { internalMutation: opts.internalMutation } : {}),
       ...(opts.pushPolicy !== undefined ? { pushPolicy: opts.pushPolicy } : {}),
     };
     assertCommandAllowed(argv, ctx);

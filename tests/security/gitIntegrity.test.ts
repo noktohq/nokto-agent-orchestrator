@@ -9,7 +9,6 @@ import {
   removeWorktree,
 } from '../../src/orchestrator/worktree.js';
 import {
-  agentEnv,
   assertGitConfigUnchanged,
   gitConfigDigest,
   GitIntegrityError,
@@ -29,28 +28,7 @@ function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, { cwd, encoding: 'utf8', env: GIT_ENV });
 }
 
-describe('agentEnv / inspectionGitEnv', () => {
-  it('fjerner tokens og GIT_*-variabler, men beholder leverandørnøkler og PATH', () => {
-    const env = agentEnv({
-      PATH: '/usr/bin',
-      GITHUB_TOKEN: 'x',
-      GH_TOKEN: 'x',
-      GITHUB_APP_TOKEN: 'x',
-      GEMINI_API_KEY: 'x',
-      NPM_TOKEN: 'x',
-      SSH_AUTH_SOCK: '/tmp/agent',
-      GIT_DIR: '/annet',
-      GIT_CONFIG_PARAMETERS: "'core.hookspath'='/tmp'",
-      ANTHROPIC_API_KEY: 'behold',
-      OPENAI_API_KEY: 'behold',
-    });
-    expect(env).toEqual({
-      PATH: '/usr/bin',
-      ANTHROPIC_API_KEY: 'behold',
-      OPENAI_API_KEY: 'behold',
-    });
-  });
-
+describe('inspectionGitEnv', () => {
   it('inspeksjonsmiljøet slår av replace-objekter og system-/global konfig', () => {
     const env = inspectionGitEnv({ PATH: '/usr/bin', GIT_DIR: '/annet', GIT_EXTERNAL_DIFF: 'x' });
     expect(env).toEqual({

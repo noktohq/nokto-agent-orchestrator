@@ -84,6 +84,51 @@ jobs:
         env:
           NOKTO_CLI_CONTRACT: '1'
 
+  sandbox:
+    name: Sandbox (Docker)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      # Same CLI versions as the contract test (src/providers/cliVersions.ts).
+      - name: Build the sandbox image
+        run: |
+          read -r CLAUDE_VERSION CODEX_VERSION < <(node --input-type=module -e \
+            "const m = await import('./dist/providers/cliVersions.js'); console.log(m.TESTED_CLI_VERSIONS.claude, m.TESTED_CLI_VERSIONS.codex)")
+          docker build -t nokto-agent-sandbox:ci \
+            --build-arg "CLAUDE_CODE_VERSION=${CLAUDE_VERSION}" \
+            --build-arg "CODEX_VERSION=${CODEX_VERSION}" \
+            sandbox/
+
+      - name: Agent CLIs start inside the sandbox constraints
+        run: |
+          for cli in claude codex; do
+            docker run --rm --pull never --network none --read-only --cap-drop ALL \
+              --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
+              --tmpfs /home/agent:rw,mode=1777 --env HOME=/home/agent \
+              nokto-agent-sandbox:ci "$cli" --version
+          done
+
+      # P0-2 acceptance criteria against real Docker: no host credentials, egress allowlist,
+      # no push, no leaked environment, writes only in the worktree.
+      - name: Sandbox acceptance tests
+        run: pnpm exec vitest run tests/sandbox
+        env:
+          NOKTO_SANDBOX_DOCKER: '1'
+          AGENT_SANDBOX_IMAGE: nokto-agent-sandbox:ci
+
   security:
     name: Vulnerability audit and secret scanning
     runs-on: ubuntu-latest

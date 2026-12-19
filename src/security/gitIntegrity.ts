@@ -93,37 +93,6 @@ export function remoteGitEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.Proc
   };
 }
 
-/**
- * Hemmeligheter og variabler som aldri skal arves av implementereren eller av
- * verifiseringskommandoene (som kjører `package.json`-scripts agenten kan ha skrevet).
- * Leverandørnøklene agenten selv trenger (Anthropic/OpenAI) beholdes.
- */
-const AGENT_ENV_DENYLIST = new Set([
-  'GITHUB_TOKEN',
-  'GH_TOKEN',
-  'GH_ENTERPRISE_TOKEN',
-  'GITHUB_ENTERPRISE_TOKEN',
-  'GITHUB_PAT',
-  'GITLAB_TOKEN',
-  'GEMINI_API_KEY',
-  'GOOGLE_API_KEY',
-  'NPM_TOKEN',
-  'NODE_AUTH_TOKEN',
-  'SSH_AUTH_SOCK',
-  'SSH_ASKPASS',
-]);
-
-export function agentEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {};
-  for (const [k, v] of Object.entries(base)) {
-    if (AGENT_ENV_DENYLIST.has(k)) continue;
-    if (k.startsWith('GIT_')) continue;
-    if (/^GITHUB_.*TOKEN/.test(k)) continue;
-    env[k] = v;
-  }
-  return env;
-}
-
 async function gitOut(
   config: OrchestratorConfig,
   args: string[],
@@ -134,7 +103,8 @@ async function gitOut(
     cwd: config.repoRoot,
     repoRoot: config.repoRoot,
     timeoutMs,
-    readOnly: true,
+    // `fetch` til orkestratorens egen ref er en intern mutasjon; resten er lesing.
+    internalMutation: true,
     env,
   });
   if (!res.ok) {

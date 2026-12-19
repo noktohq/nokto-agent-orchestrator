@@ -9,6 +9,7 @@ import {
   type WorktreeHandle,
 } from './worktree.js';
 import { implementTask } from './implementer.js';
+import { commitImplementation } from './commit.js';
 import { reviewCode, reviewHasBlockers } from './reviewer.js';
 import { needsSecondaryReview, secondaryReviewCode } from './secondaryReviewer.js';
 import { runVerify } from './verifier.js';
@@ -30,6 +31,7 @@ import {
   assertBaseBranchProtected,
   checkBaseBranchProtection,
 } from '../security/baseProtection.js';
+import { openRunner, type Runner } from '../sandbox/runner.js';
 import type { OrchestratorConfig } from '../config.js';
 import type {
   ReviewResult,
@@ -91,6 +93,13 @@ export interface RunTaskOptions {
   dryRun?: boolean;
   /** Kjør selv om basegrenen ikke oppfyller kravene til grenbeskyttelse. Auditeres. */
   allowUnprotectedBase?: boolean;
+  /**
+   * Kjør implementerer og verifisering direkte på verten, uten Docker-sandbox. Agenten kan
+   * da lese alt brukeren kan lese (HOME, ~/.config/gh, SSH-nøkler) og nå hele nettet.
+   * Auditeres som `sandbox_disabled`. Uten denne feiler kjøringen lukket med
+   * SandboxUnavailableError når sandboxen ikke kan startes.
+   */
+  unsafeHost?: boolean;
 }
 
 /** Navnerom for dry-run-status og -audit. */
@@ -205,6 +214,8 @@ export interface RunTaskDeps {
  * - En ny kjøring for en id med lagret status avvises (TaskAlreadyExistsError).
  * - Ekte kjøringer krever beskyttet basegren (BaseBranchProtectionError), med
  *   mindre `allowUnprotectedBase` er satt.
+ * - Ekte kjøringer krever sandboxen (SandboxUnavailableError), med mindre `unsafeHost` er
+ *   satt. Runneren lever like lenge som kjøringen og ryddes alltid opp.
  */
 export async function runTask(
   deps: RunTaskDeps,
@@ -242,11 +253,22 @@ export async function runTask(
       contract.id
     );
 
+    let runner: Runner | null = null;
     if (!dryRun) {
       await preflightBaseBranch(deps.config, contract, opts, audit);
+      runner = await openRunner(
+        deps.config,
+        contract.id,
+        { unsafeHost: opts.unsafeHost === true },
+        audit
+      );
     }
 
-    return await executeTask(deps.config, store, audit, contract, dryRun, startState);
+    try {
+      return await executeTask(deps.config, store, audit, contract, dryRun, runner, startState);
+    } finally {
+      await runner?.close();
+    }
   } finally {
     lock.release();
   }
@@ -290,6 +312,7 @@ async function executeTask(
   audit: AuditLog,
   contract: TaskContract,
   dryRun: boolean,
+  runner: Runner | null,
   resumeState?: TaskState
 ): Promise<TaskState> {
   const state: TaskState = resumeState ?? {
@@ -431,7 +454,15 @@ async function executeTask(
       let implFailure: string | null = null;
 
       try {
-        const implResult = await implementTask(config, contract, plan, worktree.path, feedback);
+        if (runner === null) throw new Error('Ingen runner for implementering.');
+        const implResult = await implementTask(
+          config,
+          contract,
+          plan,
+          worktree.path,
+          runner,
+          feedback
+        );
         audit.record('implementation_finished', contract.id, {
           implementer: implResult.implementer,
           ok: implResult.ok,
@@ -444,10 +475,26 @@ async function executeTask(
               2000
             );
         } else {
+          // Orkestratoren committer agentens endringer, så scope-vakt, skanning, gjennomgang
+          // og push ser nøyaktig samme commit. Git-konfigen sjekkes først: `git add` kjører
+          // clean-filtre derfra, og agenten (på verten) kan ha skrevet i den.
           // Scope-vakt: den faktiske diffen (ikke planen) mot allowedPaths/disallowedPaths
           // før noen gjennomgang. Kjøres for hvert forsøk, også etter korrigeringer.
           let scope: ScopeCheckResult;
           try {
+            await assertGitConfigUnchanged(config, configDigest);
+            const commit = await commitImplementation(
+              config,
+              contract,
+              worktree,
+              attemptNum,
+              implResult.implementer
+            );
+            audit.record('implementation_committed', contract.id, {
+              attempt: attemptNum,
+              committed: commit.committed,
+              head: commit.headSha,
+            });
             scope = await assertDiffWithinScope(config, contract, worktree);
             audit.record('scope_check_passed', contract.id, {
               attempt: attemptNum,
@@ -568,7 +615,7 @@ async function executeTask(
           if (reviewOk && secondaryOk) {
             checkCancelled(store, state);
             setPhase('verifying');
-            verify = await runVerify(config, contract, worktree.path);
+            verify = await runVerify(config, contract, worktree.path, runner);
             attempt.verify = verify;
             audit.record('verify_finished', contract.id, { passed: verify.passed });
 
