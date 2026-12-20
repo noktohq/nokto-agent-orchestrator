@@ -468,7 +468,9 @@ does not survive either.
 - **The planner and the reviewers can read more than they need.** Planning
   and plan validation mount the repository root read-only, including files
   that are not committed: a `.env` file, and the state, audit and worktree
-  directories when they are under the root (the default). Review mounts the
+  directories when they are under the root. They default to the
+  orchestrator's package directory, which is inside the repository when the
+  orchestrator is installed there as a dependency. Review mounts the
   worktree read-only. A secret in a readable file can reach the provider. The
   secret gate covers what the implementer committed, not what the repository
   already contains. This was also true before, when these roles ran on the

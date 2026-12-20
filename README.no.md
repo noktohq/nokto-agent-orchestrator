@@ -8,6 +8,39 @@ Hver oppgave planlegges, valideres, implementeres i en isolert Git-worktree, gje
 
 Løsningen er bygget og brukt i produksjon av [Nokto](https://nokto.no). Manglende leverandører rapporteres som utilgjengelige, feilende tester stopper kjøringen når `testRequirements.mustPass` er `true` (standard), og modelloutput som ikke kan parses, behandles som feil.
 
+## Garantier og ikke-garantier
+
+Hver garanti viser til testene som beviser den. CI kjører dem på hver pull request og hver push til `main`, og feiler når testtallene i denne README-en avviker fra kjøringen (`scripts/testCounts.ts`).
+
+| Garanti                                                                                                                                                                                          | Bevist av                                                                                                                                                    |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Push går bare til grener under agentprefikset, aldri til `main`, `master`, basegrenen eller repoets standardgren, og aldri med force                                                             | [allowlist](tests/security/allowlist.test.ts), [push-policy](tests/security/pushPolicy.test.ts)                                                              |
+| `run` og `resume` stopper før planlegging med mindre basegrenen krever pull request med godkjenning og blokkerer force-push. Manglende token eller beskyttelse som ikke kan leses, feiler lukket | [grenbeskyttelse](tests/security/baseProtection.test.ts), [pipeline](tests/orchestrator/pipeline.test.ts)                                                    |
+| Bare filer innenfor kontraktens scope når en pull request. Hver commit og arbeidskopien sjekkes før gjennomgang og igjen før push                                                                | [scope](tests/security/scope.test.ts), [scope med git](tests/security/scope.git.test.ts), [push mot lokal remote](tests/orchestrator/pr.integration.test.ts) |
+| Commiten som pushes, er nøyaktig den som ble sjekket. En endring etter sjekken, endret Git-konfigurasjon eller en base som mangler i remote, stopper pushen                                      | [push mot lokal remote](tests/orchestrator/pr.integration.test.ts), [Git-integritet](tests/security/gitIntegrity.test.ts)                                    |
+| Tekst som matcher et kjent hemmelighetsformat i planen, en commit (patch, melding, forfatter) eller teksten i pull requesten, stopper oppgaven før push                                          | [hemmelighetsskanning](tests/security/secretScan.test.ts), [gitleaks-laget](tests/security/gitleaks.test.ts), [pull request](tests/orchestrator/pr.test.ts)  |
+| Agentene kjører i en container uten vertens legitimasjon og uten orkestratorens miljø, når bare verter i allowlisten via egress-proxyen, og kan verken committe eller pushe                      | [Docker-integrasjon](tests/sandbox/docker.integration.test.ts), [egress-proxy](tests/sandbox/egressProxy.test.ts), [miljø](tests/sandbox/env.test.ts)        |
+| Uten Docker stopper oppgaven med mindre `--unsafe-host` er gitt, og valget auditeres                                                                                                             | [runner](tests/sandbox/runner.test.ts)                                                                                                                       |
+| Verifisering kjører bare binærer i allowlisten, med allowlist-miljø og uten orkestratorens hemmeligheter                                                                                         | [verifisering](tests/orchestrator/verifier.test.ts), [allowlist](tests/security/allowlist.test.ts)                                                           |
+| En gjennomgang godkjenner bare med gyldig strukturert output. Et critical- eller major-funn blokkerer; et manglende, ugyldig eller tvetydig svar avviser                                         | [gjennomgang](tests/orchestrator/reviewer.test.ts), [strukturert output](tests/providers/provider.test.ts)                                                   |
+| Når implementereren også gjennomgår, kreves en uavhengig sekundær gjennomgang. Uten tilgjengelig gjennomgåer stopper oppgaven; den godkjennes aldri som standard                                 | [sekundær gjennomgang](tests/orchestrator/secondaryReviewer.test.ts), [pipeline](tests/orchestrator/pipeline.test.ts)                                        |
+| Oppgavens frist og `cancel` stopper kallet som kjører og hele prosessgruppen. Et brukt budsjett stopper neste modellkall                                                                         | [modellkall](tests/orchestrator/modelCall.test.ts), [prosesskontroll](tests/providers/exec.test.ts), [resume og cancel](tests/orchestrator/resume.test.ts)   |
+| `resume` fortsetter fra lagret steg. Et avbrutt forsøk bruker ikke opp et implementeringsforsøk                                                                                                  | [resume og cancel](tests/orchestrator/resume.test.ts)                                                                                                        |
+| `doctor` rapporterer det den finner og antar ingenting. GitHub regnes som tilgjengelig bare med `GITHUB_TOKEN`                                                                                   | [doctor](tests/integration/providers.integration.test.ts)                                                                                                    |
+| Orkestratoren arbeider bare i et repo den er pekt mot. Uten `AGENT_ORCH_REPO_ROOT` stopper alle kommandoer                                                                                       | [konfigurasjon](tests/config.test.ts)                                                                                                                        |
+
+Ikke garantert:
+
+- **At endringen er riktig.** Bestått verifisering beviser bare det oppgavens egne testkommandoer dekker. Gjennomganger er modellvurderinger.
+- **At alle hemmeligheter blir funnet.** Begge skannelagene kjenner bare sine regler. En hemmelighet i et ukjent format, eller delt over linjer eller filer, slipper gjennom.
+- **At ingenting forlater sandboxen via tillatte verter.** Leverandørnøkkelen kan leses av agenten, og leverandørenes API-er står i allowlisten. DNS fra containeren som kanal er ukjent.
+- **En fullstendig kostnadsgrense.** Budsjettet priser bare Claude. Kall til Codex og Gemini telles, men prises ikke, og et kall som stoppes av timeout, frist eller kansellering, registrerer ingen kostnad. Fristen gjelder ikke på tvers av `resume`.
+- **En manipulasjonssikker auditlogg.** Auditloggen er JSONL som bare legges til, uten integritetsbeskyttelse.
+- **Isolasjon med `--unsafe-host`.** Agentene kjører da som orkestratorens OS-bruker, med dens filer og nettverk.
+- **Atferd mot ekte modeller.** Testsuiten kjører mot mocker, stubber og de ekte CLI-ene uten legitimasjon. En ende-til-ende-kjøring med ekte modellkall er ikke verifisert.
+
+Se [SECURITY.md](SECURITY.md#known-limitations) for hele listen.
+
 ## Arbeidsflyt
 
 1. **Planlegging**
@@ -127,13 +160,15 @@ pytest
 
 - Node.js 20 eller nyere
 - pnpm 9
+- `AGENT_ORCH_REPO_ROOT`: roten av git-repoet orkestratoren arbeider i. En relativ sti tolkes fra arbeidskatalogen. Den har ingen standardverdi: uten den stopper alle kommandoer, også `doctor`
 - Docker, med daemonen på samme vert som orkestratoren, og sandbox-imaget med [`claude`](https://docs.claude.com/claude-code) og [`codex`](https://developers.openai.com/codex) for alle agentroller og verifisering:
   ```bash
   docker build -t nokto-agent-sandbox:latest sandbox/
   ```
   I sandboxen autentiserer CLI-ene seg bare via miljøvariabler: `ANTHROPIC_API_KEY` eller `CLAUDE_CODE_OAUTH_TOKEN` (fra `claude setup-token`) for Claude, `CODEX_API_KEY` eller `OPENAI_API_KEY` for Codex. `~/.claude` og `~/.codex` på verten monteres ikke. Uten Docker krever `run`, `resume`, `plan`, `dry-run`, `review` og `verify` `--unsafe-host`, og da må CLI-ene være installert og innlogget på verten
 - [gitleaks](https://github.com/gitleaks/gitleaks) 8 på `PATH` (eller `AGENT_GITLEAKS_BIN`) for det andre laget i hemmelighetsskanningen. Uten den hoppes laget over (`AGENT_GITLEAKS=auto`, standard); `AGENT_GITLEAKS=required` stopper oppgaven i stedet. Testet med 8.28.0
-- `GITHUB_TOKEN` for `run` og `resume`: brukes til å verifisere grenbeskyttelsen til basegrenen (lesetilgang til repoet; klassisk grenbeskyttelse krever i tillegg Administration: read) og til å opprette pull requests. Uten token stopper `run` med mindre `--allow-unprotected-base` er gitt
+- `GITHUB_TOKEN` for `run` og `resume`: brukes til å verifisere grenbeskyttelsen til basegrenen (lesetilgang til repoet; klassisk grenbeskyttelse krever i tillegg Administration: read) og til å opprette pull requests. Uten token stopper `run` med mindre `--allow-unprotected-base` er gitt. `gh` CLI brukes ikke: `doctor` melder GitHub som tilgjengelig bare når `GITHUB_TOKEN` er satt
+- `GEMINI_API_KEY` hvis Google Gemini skal være tilgjengelig for kodegjennomgang og sekundær gjennomgang. Gemini kalles direkte via det offisielle [Google GenAI SDK](https://github.com/googleapis/js-genai) (`@google/genai`), og modellen settes med `GEMINI_MODEL` (standard `gemini-3.6-flash`)
 
 Codex er valgfritt. Claude kan brukes som eneste implementerer ved å angi:
 
@@ -175,7 +210,12 @@ cp .env.example .env
 pnpm run build
 ```
 
-`.env.example` inneholder trygge standardverdier.
+`.env.example` viser alle variabler med trygge standardverdier. Orkestratoren leser ikke `.env` selv. Last den eksplisitt, eller eksporter variablene:
+
+```bash
+node --env-file=.env dist/cli.js doctor
+pnpm exec tsx --env-file=.env src/cli.ts doctor
+```
 
 ### Installasjon fra GitHub med npm
 
@@ -328,7 +368,7 @@ Kjør hele kontrollkjeden samlet:
 pnpm run lint && pnpm run format:check && pnpm run typecheck && pnpm run test && pnpm run build
 ```
 
-Testsuiten har 495 tester i 38 filer: 468 består, og 27 hoppes over fordi de krever ekte leverandør-binærfiler, Docker, en ekte gitleaks-binær eller betalte kall.
+Testsuiten har 511 tester i 40 filer: 484 består, og 27 hoppes over fordi de krever ekte leverandør-binærfiler, Docker, en ekte gitleaks-binær eller betalte kall.
 
 Testene for worktree-isolasjon og verifisering bruker ekte Git-repositorier i midlertidige kataloger, ikke mocks.
 
@@ -364,7 +404,7 @@ Observert direkte ved å kjøre kommandoene mot dette repoet:
 | `pnpm run lint`                                  | Ren (ESLint)                                             |
 | `pnpm run format:check`                          | Ren (Prettier)                                           |
 | `pnpm run typecheck`                             | Ren (`tsc --noEmit`)                                     |
-| `pnpm run test`                                  | 468 bestått, 27 hoppet over (38 testfiler)               |
+| `pnpm run test`                                  | 484 bestått, 27 hoppet over (40 testfiler)               |
 | CLI-kontrakttest (claude 2.1.352, codex 0.179.0) | 11 bestått                                               |
 | Sandbox-tester med Docker 29.9.3                 | 38 bestått (6 filer, 11 mot ekte Docker)                 |
 | gitleaks-tester mot gitleaks 8.28.0              | 21 bestått                                               |

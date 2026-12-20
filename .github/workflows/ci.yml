@@ -41,10 +41,14 @@ jobs:
         run: pnpm run typecheck
 
       - name: Test
-        run: pnpm run test
+        run: pnpm exec vitest run --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/vitest-main.json"
         env:
           # Real, paid claude/codex CLI calls are NEVER run in CI.
           RUN_LIVE_PROVIDER_TESTS: '0'
+
+      # P1-6: the test counts in README.md and README.no.md must match this run.
+      - name: Test counts in README match
+        run: pnpm run test:counts --suite main --report "$RUNNER_TEMP/vitest-main.json"
 
       - name: Build
         run: pnpm run build
@@ -80,9 +84,12 @@ jobs:
       # Runs the orchestrator's real argv against the real CLIs. No credentials are passed:
       # codex stops at "Not logged in", claude talks to a local 401 stub. No paid calls.
       - name: CLI contract test
-        run: pnpm exec vitest run tests/contract
+        run: pnpm exec vitest run tests/contract --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/vitest-contract.json"
         env:
           NOKTO_CLI_CONTRACT: '1'
+
+      - name: Test counts in README match
+        run: pnpm run test:counts --suite contract --report "$RUNNER_TEMP/vitest-contract.json"
 
   sandbox:
     name: Sandbox (Docker)
@@ -124,10 +131,13 @@ jobs:
       # P0-2 acceptance criteria against real Docker: no host credentials, egress allowlist,
       # no push, no leaked environment, writes only in the worktree.
       - name: Sandbox acceptance tests
-        run: pnpm exec vitest run tests/sandbox
+        run: pnpm exec vitest run tests/sandbox --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/vitest-sandbox.json"
         env:
           NOKTO_SANDBOX_DOCKER: '1'
           AGENT_SANDBOX_IMAGE: nokto-agent-sandbox:ci
+
+      - name: Test counts in README match
+        run: pnpm run test:counts --suite sandbox --report "$RUNNER_TEMP/vitest-sandbox.json"
 
   security:
     name: Vulnerability audit and secret scanning
@@ -168,7 +178,11 @@ jobs:
           echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tgz" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/gitleaks"
           tar -xzf "$RUNNER_TEMP/gitleaks.tgz" -C "$RUNNER_TEMP/gitleaks" gitleaks
-          NOKTO_GITLEAKS_TEST_BIN="$RUNNER_TEMP/gitleaks/gitleaks" pnpm exec vitest run tests/security/gitleaks.test.ts
+          NOKTO_GITLEAKS_TEST_BIN="$RUNNER_TEMP/gitleaks/gitleaks" pnpm exec vitest run tests/security/gitleaks.test.ts \
+            --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/vitest-gitleaks.json"
+
+      - name: Test counts in README match
+        run: pnpm run test:counts --suite gitleaks --report "$RUNNER_TEMP/vitest-gitleaks.json"
 
       - name: Secret scanning (gitleaks)
         uses: gitleaks/gitleaks-action@v2

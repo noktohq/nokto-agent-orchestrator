@@ -7,6 +7,12 @@ export const PKG_ROOT = resolve(fileURLToPath(import.meta.url), '..', '..');
 
 export class ConfigError extends Error {}
 
+/**
+ * Standardmodell for Gemini (T10). gemini-3.5-flash ble avviklet 8. oktober 2026 og videresendes
+ * av API-et; gemini-3.6-flash er GA og oppgitt som erstatning. Overstyres med GEMINI_MODEL.
+ */
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.6-flash';
+
 function optionalEnv(name: string): string | undefined {
   const v = process.env[name];
   return v && v.trim() !== '' ? v.trim() : undefined;
@@ -91,7 +97,15 @@ let cached: OrchestratorConfig | null = null;
 export function loadConfig(): OrchestratorConfig {
   if (cached) return cached;
 
-  const repoRoot = optionalEnv('AGENT_ORCH_REPO_ROOT') ?? PKG_ROOT;
+  // T16: ingen standardverdi. Pakkens egen rot var standard, så en kjøring uten
+  // variabelen pekte orkestratoren mot sin egen kildekode.
+  const rawRepoRoot = optionalEnv('AGENT_ORCH_REPO_ROOT');
+  if (rawRepoRoot === undefined) {
+    throw new ConfigError(
+      'AGENT_ORCH_REPO_ROOT er ikke satt. Sett den til roten av git-repoet orkestratoren skal arbeide i.'
+    );
+  }
+  const repoRoot = resolve(rawRepoRoot);
   if (!existsSync(resolve(repoRoot, '.git'))) {
     throw new ConfigError(
       `AGENT_ORCH_REPO_ROOT (${repoRoot}) er ikke roten av et git-repo (.git mangler)`
@@ -123,7 +137,7 @@ export function loadConfig(): OrchestratorConfig {
     codexTimeoutSec: intEnv('AGENT_CODEX_TIMEOUT_SEC', 1800),
 
     geminiApiKey: optionalEnv('GEMINI_API_KEY'),
-    geminiModel: optionalEnv('GEMINI_MODEL') ?? 'gemini-3.5-flash',
+    geminiModel: optionalEnv('GEMINI_MODEL') ?? DEFAULT_GEMINI_MODEL,
     geminiTimeoutSec: intEnv('AGENT_GEMINI_TIMEOUT_SEC', 600),
 
     githubToken: optionalEnv('GITHUB_TOKEN'),
