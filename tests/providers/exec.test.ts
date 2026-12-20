@@ -2,7 +2,13 @@ import { existsSync, readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { MAX_CAPTURE_BYTES, runCommand } from '../../src/providers/exec.js';
 
-const opts = { cwd: process.cwd(), repoRoot: '/ingen-repo-rot', timeoutMs: 20_000 };
+// Testene gjelder prosesskontroll, ikke allowlisten (som nekter `node -e`, se allowlist.test.ts).
+const opts = {
+  cwd: process.cwd(),
+  repoRoot: '/ingen-repo-rot',
+  timeoutMs: 20_000,
+  skipAllowlist: true,
+};
 
 describe('runCommand (ekte prosess)', () => {
   it('dekoder et flerbytetegn som deles over to skrivinger riktig', async () => {

@@ -77,6 +77,7 @@ export async function createWorktree(
       repoRoot: config.repoRoot,
       timeoutMs: 60_000,
       env: remoteGitEnv(),
+      internalMutation: true,
     }
   );
   if (!addRes.ok) {
@@ -97,6 +98,7 @@ export async function removeWorktree(
       repoRoot: config.repoRoot,
       timeoutMs: 30_000,
       env: remoteGitEnv(),
+      internalMutation: true,
     }
   );
   if (!res.ok && existsSync(handle.path)) {
@@ -107,6 +109,7 @@ export async function removeWorktree(
       repoRoot: config.repoRoot,
       timeoutMs: 30_000,
       env: remoteGitEnv(),
+      internalMutation: true,
     });
   }
 }
@@ -117,5 +120,6 @@ export async function deleteLocalBranch(config: OrchestratorConfig, branch: stri
     repoRoot: config.repoRoot,
     timeoutMs: 15_000,
     env: remoteGitEnv(),
+    internalMutation: true,
   }).catch(() => undefined);
 }

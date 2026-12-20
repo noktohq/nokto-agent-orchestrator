@@ -11,6 +11,7 @@ import { runTask, resumeTask, cancelTask } from '../orchestrator/pipeline.js';
 import { TaskStore } from '../orchestrator/taskStore.js';
 import { loadTaskContract } from '../orchestrator/contractIo.js';
 import { checkBaseBranchProtection } from '../security/baseProtection.js';
+import { inspectSandbox } from '../sandbox/docker.js';
 import type { TaskContract, TaskPlan } from '../types.js';
 
 /**
@@ -49,7 +50,7 @@ server.registerTool(
   {
     title: 'Doctor',
     description:
-      'Sjekker faktisk tilgjengelighet av claude-CLI, codex-CLI, GEMINI_API_KEY og gh-CLI/GITHUB_TOKEN. Gjetter aldri. Med baseBranch sjekkes også grenbeskyttelsen til basegrenen.',
+      'Sjekker faktisk tilgjengelighet av claude-CLI, codex-CLI, GEMINI_API_KEY, gh-CLI/GITHUB_TOKEN og Docker-sandboxen. Gjetter aldri. Med baseBranch sjekkes også grenbeskyttelsen til basegrenen.',
     inputSchema: {
       baseBranch: z
         .string()
@@ -61,9 +62,11 @@ server.registerTool(
     try {
       const config = loadConfig();
       const providers = await runDoctor(config);
-      if (!baseBranch) return textResult(providers);
+      const sandbox = await inspectSandbox();
+      if (!baseBranch) return textResult({ providers, sandbox });
       return textResult({
         providers,
+        sandbox,
         baseBranchProtection: await checkBaseBranchProtection(config, baseBranch),
       });
     } catch (err) {
@@ -113,9 +116,15 @@ server.registerTool(
         .describe(
           'Kjør selv om basegrenen ikke er beskyttet (PR med godkjenning, ingen force-push). Auditeres.'
         ),
+      unsafeHost: z
+        .boolean()
+        .optional()
+        .describe(
+          'Kjør implementerer og verifisering på verten UTEN sandbox: agenten kan lese alt brukeren kan lese og nå hele nettet. Auditeres. Uten denne kreves Docker-sandboxen.'
+        ),
     },
   },
-  async ({ taskFile, dryRun, allowUnprotectedBase }) => {
+  async ({ taskFile, dryRun, allowUnprotectedBase, unsafeHost }) => {
     try {
       const config = loadConfig();
       const contract = loadTaskContract(taskFile);
@@ -124,6 +133,7 @@ server.registerTool(
       const state = await runTask({ config, store }, contract, {
         dryRun: dryRun === true,
         allowUnprotectedBase: allowUnprotectedBase === true,
+        unsafeHost: unsafeHost === true,
       });
       return textResult(state);
     } catch (err) {
@@ -201,9 +211,15 @@ server.registerTool(
         .describe(
           'Kjør selv om basegrenen ikke er beskyttet (PR med godkjenning, ingen force-push). Auditeres.'
         ),
+      unsafeHost: z
+        .boolean()
+        .optional()
+        .describe(
+          'Kjør implementerer og verifisering på verten UTEN sandbox: agenten kan lese alt brukeren kan lese og nå hele nettet. Auditeres. Uten denne kreves Docker-sandboxen.'
+        ),
     },
   },
-  async ({ taskId, allowUnprotectedBase }) => {
+  async ({ taskId, allowUnprotectedBase, unsafeHost }) => {
     try {
       const config = loadConfig();
       const store = new TaskStore(config.stateDir);
@@ -212,6 +228,7 @@ server.registerTool(
       return textResult(
         await resumeTask({ config, store }, taskId, {
           allowUnprotectedBase: allowUnprotectedBase === true,
+          unsafeHost: unsafeHost === true,
         })
       );
     } catch (err) {

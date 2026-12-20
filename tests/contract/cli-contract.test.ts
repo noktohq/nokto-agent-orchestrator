@@ -10,7 +10,7 @@ import { buildClaudeArgv } from '../../src/providers/claude.js';
 import { buildCodexArgv } from '../../src/providers/codex.js';
 import { extractVersion, TESTED_CLI_VERSIONS } from '../../src/providers/cliVersions.js';
 import {
-  IMPLEMENTER_ALLOWED_TOOLS,
+  implementerAllowedTools,
   IMPLEMENTER_DISALLOWED_TOOLS,
 } from '../../src/orchestrator/implementer.js';
 
@@ -174,7 +174,7 @@ describe.runIf(enabled)('CLI-kontrakt: claude', () => {
       name: 'implementerer (acceptEdits + verktøylister)',
       opts: {
         permissionMode: 'acceptEdits' as const,
-        allowedTools: IMPLEMENTER_ALLOWED_TOOLS,
+        allowedTools: implementerAllowedTools('docker'),
         disallowedTools: IMPLEMENTER_DISALLOWED_TOOLS,
       },
     },

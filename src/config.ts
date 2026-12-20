@@ -2,7 +2,8 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const PKG_ROOT = resolve(fileURLToPath(import.meta.url), '..', '..');
+/** Pakkens rot (samme fra src/ og dist/). */
+export const PKG_ROOT = resolve(fileURLToPath(import.meta.url), '..', '..');
 
 export class ConfigError extends Error {}
 

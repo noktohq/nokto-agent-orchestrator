@@ -1,5 +1,4 @@
-import { runCommand } from '../providers/exec.js';
-import { agentEnv } from '../security/gitIntegrity.js';
+import type { Runner } from '../sandbox/runner.js';
 import type { OrchestratorConfig } from '../config.js';
 import type { TaskContract, VerifyCommandResult, VerifyResult } from '../types.js';
 
@@ -45,14 +44,16 @@ export function tokenizeCommand(command: string): string[] {
 /**
  * Kjører contract.testRequirements.commands i worktreet — steg 7 i
  * arbeidsflyten. Hver kommando går gjennom command-allowlisten (samme
- * sikkerhetslag som all annen kommandokjøring). Kjøres i worktreet, ikke i
- * hovedarbeidskopien, slik at en feilende test aldri kan påvirke reposet
- * utenfor den isolerte grenen.
+ * sikkerhetslag som all annen kommandokjøring) og kjøres i `runner`: i Docker-sandboxen
+ * (samme isolasjon som implementereren) eller, med --unsafe-host, på verten med et
+ * allowlist-miljø og tom HOME. Kjøres i worktreet, ikke i hovedarbeidskopien, slik at en
+ * feilende test aldri kan påvirke reposet utenfor den isolerte grenen.
  */
 export async function runVerify(
-  config: OrchestratorConfig,
+  _config: OrchestratorConfig,
   contract: TaskContract,
-  worktreePath: string
+  worktreePath: string,
+  runner: Runner
 ): Promise<VerifyResult> {
   const commands: VerifyCommandResult[] = [];
   const perCommandTimeoutMs = Math.max(60_000, contract.constraints.timeoutMinutes * 60_000);
@@ -72,12 +73,13 @@ export async function runVerify(
     }
 
     try {
-      const res = await runCommand(argv, {
+      // Kommandoene kjører package.json-scripts agenten kan ha skrevet: samme sandbox som
+      // agenten, og aldri orkestratorens tokens eller HOME.
+      const res = await runner.exec({
+        purpose: 'verify',
+        argv,
         cwd: worktreePath,
-        repoRoot: worktreePath,
         timeoutMs: perCommandTimeoutMs,
-        // Kommandoene kjører package.json-scripts agenten kan ha skrevet: ingen tokens.
-        env: agentEnv(),
       });
       commands.push({
         command,

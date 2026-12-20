@@ -26,6 +26,11 @@ vi.mock('../../src/orchestrator/secretGate.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/orchestrator/secretGate.js')>()),
   assertBranchFreeOfSecrets: vi.fn(),
 }));
+vi.mock('../../src/orchestrator/commit.js', () => ({ commitImplementation: vi.fn() }));
+vi.mock('../../src/sandbox/runner.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/sandbox/runner.js')>()),
+  openRunner: vi.fn(),
+}));
 vi.mock('../../src/orchestrator/pr.js', () => ({ createTaskPullRequest: vi.fn() }));
 vi.mock('../../src/security/scope.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/security/scope.js')>()),
@@ -60,6 +65,8 @@ const { gitConfigDigest, assertGitConfigUnchanged, GitIntegrityError } =
   await import('../../src/security/gitIntegrity.js');
 const { assertBaseBranchProtected, checkBaseBranchProtection, BaseBranchProtectionError } =
   await import('../../src/security/baseProtection.js');
+const { commitImplementation } = await import('../../src/orchestrator/commit.js');
+const { openRunner, SandboxUnavailableError } = await import('../../src/sandbox/runner.js');
 const { AuditLog } = await import('../../src/audit.js');
 const { runTask, resumeTask, TaskAlreadyExistsError, DRY_RUN_NAMESPACE } =
   await import('../../src/orchestrator/pipeline.js');
@@ -107,6 +114,15 @@ const plan = { summary: 'plan', steps: [], risks: [], filesExpectedToChange: ['a
 const okReview = { reviewer: 'gemini' as const, approved: true, findings: [], raw: '' };
 const okVerify = { passed: true, commands: [] };
 
+/** Runner-stub: pipelinen sender den videre til implementerer og verifisering. */
+const fakeRunner = {
+  kind: 'docker' as const,
+  agentBin: vi.fn(),
+  availableAgents: vi.fn(),
+  exec: vi.fn(),
+  close: vi.fn(),
+};
+
 describe('runTask (pipeline, med mockede agent-leverandører)', () => {
   let dir: string;
   let config: OrchestratorConfig;
@@ -135,6 +151,9 @@ describe('runTask (pipeline, med mockede agent-leverandører)', () => {
       githubRepo: undefined,
     };
 
+    vi.mocked(openRunner).mockResolvedValue(fakeRunner);
+    fakeRunner.close.mockResolvedValue(undefined);
+    vi.mocked(commitImplementation).mockResolvedValue({ committed: true, headSha: 'b'.repeat(40) });
     vi.mocked(planTask).mockResolvedValue(plan);
     vi.mocked(validatePlan).mockResolvedValue({ approved: true, reasons: [] });
     let attemptCounter = 0;
@@ -740,6 +759,114 @@ describe('runTask (pipeline, med mockede agent-leverandører)', () => {
 
       expect(state.phase).toBe('failed');
       expect(state.attempts.at(-1)?.failureReason).toMatch(/base finnes ikke/);
+    });
+  });
+
+  describe('sandbox (P0-2) og orkestrator-commit', () => {
+    const okImpl = { ok: true, implementer: 'claude' as const, summary: 'ok', stderrTail: '' };
+
+    it('åpner sandboxen som standard, gir den til implementerer og verifisering, og lukker den', async () => {
+      vi.mocked(implementTask).mockResolvedValue(okImpl);
+      const store = new TaskStore(config.stateDir);
+      const state = await runTask({ config, store }, contract());
+
+      expect(state.phase).toBe('pr_created');
+      expect(openRunner).toHaveBeenCalledWith(
+        config,
+        'pipeline-test',
+        { unsafeHost: false },
+        expect.anything()
+      );
+      expect(vi.mocked(implementTask).mock.calls[0]?.[4]).toBe(fakeRunner);
+      expect(vi.mocked(runVerify).mock.calls[0]?.[3]).toBe(fakeRunner);
+      expect(fakeRunner.close).toHaveBeenCalledTimes(1);
+    });
+
+    it('unsafeHost sendes til openRunner', async () => {
+      vi.mocked(implementTask).mockResolvedValue(okImpl);
+      const store = new TaskStore(config.stateDir);
+      await runTask({ config, store }, contract(), { unsafeHost: true });
+      expect(vi.mocked(openRunner).mock.calls[0]?.[2]).toEqual({ unsafeHost: true });
+    });
+
+    it('utilgjengelig sandbox stopper kjøringen før planlegging, uten lagret status', async () => {
+      vi.mocked(openRunner).mockRejectedValueOnce(new SandboxUnavailableError('ingen docker'));
+      const store = new TaskStore(config.stateDir);
+
+      await expect(runTask({ config, store }, contract())).rejects.toBeInstanceOf(
+        SandboxUnavailableError
+      );
+      expect(planTask).not.toHaveBeenCalled();
+      expect(store.exists('pipeline-test')).toBe(false);
+    });
+
+    it('dry-run åpner ingen sandbox', async () => {
+      const store = new TaskStore(config.stateDir);
+      await runTask({ config, store }, contract(), { dryRun: true });
+      expect(openRunner).not.toHaveBeenCalled();
+    });
+
+    it('sandboxen lukkes også når oppgaven feiler', async () => {
+      vi.mocked(implementTask).mockResolvedValue({ ...okImpl, ok: false, stderrTail: 'feil' });
+      const store = new TaskStore(config.stateDir);
+      const state = await runTask({ config, store }, contract({ maxRetries: 0 }));
+      expect(state.phase).toBe('failed');
+      expect(fakeRunner.close).toHaveBeenCalledTimes(1);
+    });
+
+    it('orkestratoren committer etter konfigsjekken og før scope-vakten', async () => {
+      vi.mocked(implementTask).mockResolvedValue(okImpl);
+      const store = new TaskStore(config.stateDir);
+      await runTask({ config, store }, contract());
+
+      expect(commitImplementation).toHaveBeenCalledWith(
+        config,
+        expect.objectContaining({ id: 'pipeline-test' }),
+        expect.objectContaining({ branch: 'agent/x-1' }),
+        1,
+        'claude'
+      );
+      const commitOrder = vi.mocked(commitImplementation).mock.invocationCallOrder[0] ?? 0;
+      const scopeOrder = vi.mocked(assertDiffWithinScope).mock.invocationCallOrder[0] ?? 0;
+      const configOrders = vi.mocked(assertGitConfigUnchanged).mock.invocationCallOrder;
+      expect(configOrders.some((o) => o < commitOrder)).toBe(true);
+      expect(commitOrder).toBeLessThan(scopeOrder);
+      const events = new AuditLog(config.auditDir, 'pipeline-test').readAll();
+      expect(events.find((e) => e.type === 'implementation_committed')).toMatchObject({
+        attempt: 1,
+        committed: true,
+      });
+    });
+
+    it('endret git-konfig etter implementering stopper før commit', async () => {
+      vi.mocked(implementTask).mockResolvedValue(okImpl);
+      vi.mocked(assertGitConfigUnchanged)
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(new GitIntegrityError('filter.x.clean lagt til'));
+      const store = new TaskStore(config.stateDir);
+      const state = await runTask({ config, store }, contract({ maxRetries: 2 }));
+
+      expect(state.phase).toBe('failed');
+      expect(commitImplementation).not.toHaveBeenCalled();
+      expect(reviewCode).not.toHaveBeenCalled();
+      expect(createWorktree).toHaveBeenCalledTimes(1);
+      const events = new AuditLog(config.auditDir, 'pipeline-test').readAll();
+      expect(events.find((e) => e.type === 'scope_violation')).toMatchObject({
+        stage: 'after_implementation',
+      });
+    });
+
+    it('feil i orkestratorens commit stopper oppgaven uten gjennomgang', async () => {
+      vi.mocked(implementTask).mockResolvedValue(okImpl);
+      vi.mocked(commitImplementation).mockRejectedValueOnce(
+        new GitIntegrityError('git commit feilet')
+      );
+      const store = new TaskStore(config.stateDir);
+      const state = await runTask({ config, store }, contract({ maxRetries: 2 }));
+
+      expect(state.phase).toBe('failed');
+      expect(reviewCode).not.toHaveBeenCalled();
+      expect(state.attempts.at(-1)?.failureReason).toMatch(/git commit feilet/);
     });
   });
 });

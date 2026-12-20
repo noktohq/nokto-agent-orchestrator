@@ -9,7 +9,7 @@ nokto-agent doctor
 nokto-agent doctor --base-branch main
 ```
 
-`doctor` rapporterer faktisk (ikke antatt) tilgjengelighet av `claude`, `codex` og GitHub-tilgang (`gh` CLI eller `GITHUB_TOKEN`). For `claude` og `codex` viser den også om installert versjon er kontrakttestet. Kjør denne først ved enhver uventet feil — de fleste driftsproblemer er en manglende eller feilkonfigurert leverandør, ikke en bug i orkestratoren.
+`doctor` rapporterer faktisk (ikke antatt) tilgjengelighet av `claude`, `codex` og GitHub-tilgang (`gh` CLI eller `GITHUB_TOKEN`). For `claude` og `codex` viser den også om installert versjon er kontrakttestet. Under `sandbox` viser den Docker-versjonen, om sandbox-imaget finnes, allowlisten for verter og `claude`- og `codex`-versjonene i imaget; når sandboxen er utilgjengelig, skriver den også en advarsel. Kjør denne først ved enhver uventet feil — de fleste driftsproblemer er en manglende eller feilkonfigurert leverandør, ikke en bug i orkestratoren.
 
 GitHub rapporteres som tilgjengelig når bare `gh` CLI er installert, men opprettelse av pull request og sjekken av basegrenen krever `GITHUB_TOKEN`. `--base-branch` sjekker grenbeskyttelsen og gir exit-kode 1 når kravene ikke er oppfylt.
 
@@ -33,6 +33,35 @@ Klassisk grenbeskyttelse med de samme innstillingene godtas også. Å lese den k
 
 `--allow-unprotected-base` (MCP: `allowUnprotectedBase`) kjører likevel. Overstyringen skrives til auditloggen som `base_protection_overridden`, med problemene som ble funnet.
 
+## Sandbox
+
+Implementereren og verifiseringskommandoene kjører i Docker (se [SECURITY.md](SECURITY.md#sandbox)). Docker-daemonen må kjøre på samme vert som orkestratoren, fordi worktreet bind-monteres inn i containeren.
+
+1. Bygg imaget fra repo-roten:
+
+   ```bash
+   docker build -t nokto-agent-sandbox:latest sandbox/
+   ```
+
+   `AGENT_SANDBOX_IMAGE` velger en annen tag. Imaget må inneholde `node`, `git`, `claude` og `codex`; versjonene er låst i `sandbox/Dockerfile`.
+
+2. Autentiser via miljøvariabler. `~/.claude` og `~/.codex` på verten monteres ikke, og ingenting annet fra vertens miljø når containeren:
+
+   | Leverandør | Variabel                                                                      |
+   | ---------- | ----------------------------------------------------------------------------- |
+   | Claude     | `ANTHROPIC_API_KEY`, eller `CLAUDE_CODE_OAUTH_TOKEN` fra `claude setup-token` |
+   | Codex      | `CODEX_API_KEY` eller `OPENAI_API_KEY`                                        |
+
+   `ANTHROPIC_BASE_URL` og `OPENAI_BASE_URL` sendes også videre, men egress-proxyen tunnelerer bare HTTPS (`CONNECT`): en base-URL med `http://` virker ikke i sandboxen.
+
+3. Nettverk: containeren når bare `api.anthropic.com`, `api.openai.com` og `registry.npmjs.org` på port 443. Legg til eksakte verter med `AGENT_SANDBOX_ALLOW_HOSTS=vert,vert:port`, for eksempel `chatgpt.com` hvis Codex trenger det med din innloggingsmetode, eller et privat register som verifiseringskommandoene bruker. Bak en bedriftsproxy settes `AGENT_SANDBOX_EGRESS_UPSTREAM=http://proxy:port`; allowlisten gjelder fortsatt.
+
+4. Kontroller med `nokto-agent doctor`: `sandbox.available` må være `true`, og begge agentene må vise en versjon.
+
+Med rootless Docker kjører containeren som `0:0`, som tilsvarer din egen bruker på verten. Med rootful Docker kjører den som orkestratorens uid:gid. `AGENT_SANDBOX_USER=uid:gid` overstyrer begge.
+
+`--unsafe-host` (MCP: `unsafeHost`) kjører implementereren og verifiseringen på verten uten isolasjon. Agenten har da samme fil- og nettverkstilgang som orkestratoren. Overstyringen skrives til auditloggen som `sandbox_disabled`. Bruk den bare på en maskin som ikke har noe agenten ikke skal lese.
+
 ## Vanlige feil
 
 | Symptom                                                                                      | Sannsynlig årsak                                                                                                                                                         | Tiltak                                                                                                                                                                                                                  |
@@ -53,7 +82,14 @@ Klassisk grenbeskyttelse med de samme innstillingene godtas også. Å lese den k
 | `Ingen uavhengig gjennomgang: ...` (auditlogg: `independent_review_missing`)                 | Bare implementererens egen leverandør gjennomgikk endringen, for eksempel implementerte og gjennomgikk Claude, og verken Codex eller Gemini var tilgjengelig             | Kjør `doctor`. Installer `codex`-CLI-en eller sett `GEMINI_API_KEY`, og kjør med ny id. `constraints.requireIndependentReview: false` lar oppgaven fortsette og registreres som `independent_review_waived`             |
 | Gjennomgang avvist: `Diffen er for stor til å gjennomgås i sin helhet`                       | Diffen er over 100 000 tegn. Den kuttes aldri                                                                                                                            | Del oppgaven eller snevr inn `allowedPaths`                                                                                                                                                                             |
 | Gjennomgang avvist: `Gjennomgangsresultatet har feil form` eller `Fant ingen gyldig JSON`    | Gjennomgangens output samsvarte ikke med gjennomgangsskjemaet                                                                                                            | Teller som avvist gjennomgang og bruker opp forsøk innenfor `maxRetries`. Gjentar det seg, kjør CLI-kontrakttesten mot installert versjon                                                                               |
-| `CommandNotAllowedError` i verifiseringssteget                                               | En kommando i `testRequirements.commands` bruker en ikke-allowlistet binær eller en destruktiv git-operasjon                                                             | Bruk kun binærer fra `ALLOWED_BINARIES` i `src/security/allowlist.ts`                                                                                                                                                   |
+| `Sandboxen kunne ikke startes: Docker svarer ikke ...` (auditlogg: `sandbox_unavailable`)    | Docker-daemonen kjører ikke, brukeren har ikke tilgang til den, eller `AGENT_SANDBOX_DOCKER_BIN` er feil                                                                 | Start Docker og kontroller `docker version` som orkestratorens bruker. Sandboxen åpnes før status lagres, så ingenting har kjørt: gjenta samme `run`- eller `resume`-kommando                                           |
+| `Sandbox-imaget <image> finnes ikke lokalt`                                                  | Imaget er ikke bygget, eller `AGENT_SANDBOX_IMAGE` peker til en annen tag                                                                                                | `docker build -t nokto-agent-sandbox:latest sandbox/`. Images hentes aldri (`--pull never`)                                                                                                                             |
+| `Ugyldig vert i AGENT_SANDBOX_ALLOW_HOSTS` eller en annen `Ugyldig AGENT_SANDBOX_*`          | Jokertegn, skjema, sti eller ugyldig port i innstillingen                                                                                                                | Bare eksakte verter: `vert` eller `vert:port`                                                                                                                                                                           |
+| `Egress-proxyen svarte ikke innen 10 sekunder` eller `Egress-proxyen feilet`                 | Imaget mangler `node`, eller proxyen kan ikke starte                                                                                                                     | Kjør `doctor`. Kontroller at imaget er bygget fra `sandbox/Dockerfile`                                                                                                                                                  |
+| Implementeringen feiler med autentiseringsfeil, bare i sandboxen                             | CLI-en er innlogget på verten, men nøkkelen er ikke satt som miljøvariabel                                                                                               | Sett `ANTHROPIC_API_KEY`/`CLAUDE_CODE_OAUTH_TOKEN` eller `CODEX_API_KEY`/`OPENAI_API_KEY`. Se [Sandbox](#sandbox)                                                                                                       |
+| En agent eller verifiseringskommando får timeout på nettverket                               | Verten står ikke på allowlisten                                                                                                                                          | Mens oppgaven kjører, viser `docker logs <proxy>` `deny <vert>:<port>` (finn navnet med `docker ps --filter label=nokto.sandbox=1`). Legg den eksakte verten til i `AGENT_SANDBOX_ALLOW_HOSTS`                          |
+| `Git-konfigurasjonen ... er endret mens oppgaven kjørte`                                     | `.git/config` eller global Git-konfigurasjon ble endret under kjøringen                                                                                                  | Finn ut hva som endret den før neste kjøring. Orkestratoren committer, henter og pusher ikke med endret konfigurasjon                                                                                                   |
+| `CommandNotAllowedError` i verifiseringssteget                                               | En kommando i `testRequirements.commands` bruker en ikke-allowlistet binær, innebygd kode (`node -e`, `python3 -c`, `npx` uten `--no`) eller en destruktiv git-operasjon | Bruk kun binærer fra `ALLOWED_BINARIES` i `src/security/allowlist.ts`, og legg kode i en skriptfil i repoet                                                                                                             |
 | `WorktreeError: ... finnes allerede`                                                         | En tidligere kjøring krasjet midt i et forsøk og etterlot et worktree                                                                                                    | `git worktree list`, `git worktree remove --force <sti>`, `git worktree prune`                                                                                                                                          |
 | Oppgave sitter fast i `retry_pending`                                                        | Ingen prosess har kalt `resume` etter den avbrutte kjøringen                                                                                                             | `nokto-agent resume --task-id <id>`                                                                                                                                                                                     |
 
@@ -108,6 +144,15 @@ rm -rf .worktrees  # git worktrees — foretrekk "git worktree remove" fremfor r
 
 Bruk `git worktree remove --force <sti>` fra repo-roten fremfor rå `rm -rf` på en worktree-mappe — det holder gits interne worktree-register konsistent. Ikke slett `.state` mens en kjøring pågår: der ligger låsene.
 
+Sandboxen fjerner containere og nettverk når oppgaven avsluttes, og fjerner rester fra samme oppgave-id neste gang den starter. Ble orkestratorprosessen drept, list og fjern resten etter label (bare når ingen oppgave kjører):
+
+```bash
+docker ps -aq --filter label=nokto.sandbox=1
+docker rm -f $(docker ps -aq --filter label=nokto.sandbox=1)
+docker network ls -q --filter label=nokto.sandbox=1
+docker network rm $(docker network ls -q --filter label=nokto.sandbox=1)
+```
+
 ## Kostnad
 
 Hvert `claude -p`-kall (planlegging, validering, gjennomgang) og hvert `codex exec`-kall (implementering, sekundær kontroll) er et reelt, betalt API-kall. `AGENT_CLAUDE_MAX_BUDGET_USD` begrenser hvert Claude-kall; totalkostnaden for en oppgave begrenses ikke. `constraints.maxRetries` begrenser antall implementeringsforsøk. Hvert leverandørkall har egen timeout (`AGENT_CLAUDE_TIMEOUT_SEC`, `AGENT_CODEX_TIMEOUT_SEC`, `AGENT_GEMINI_TIMEOUT_SEC`); ved timeout drepes hele prosessgruppen. `constraints.timeoutMinutes` brukes kun som timeout per verifiseringskommando; total kjøretid for en oppgave håndheves ikke. Kostnad per kall lagres ennå ikke i status eller auditlogg.
@@ -118,4 +163,5 @@ Hvert `claude -p`-kall (planlegging, validering, gjennomgang) og hvert `codex ex
 2. **Mistanke om endring utenfor scope** — ved scope-brudd slettes både worktreet og den lokale agentbranchen, og ingenting pushes. Hendelsene `scope_violation` i `audit/<id>.jsonl` viser stiene og reglene som ble brutt. Commitene ligger igjen som uoppnåelige objekter til `git gc` rydder dem; `git fsck --unreachable --no-reflogs` finner dem som regel.
 3. **En PR ble åpnet med uønsket innhold** — lukk den på GitHub. Orkestratoren pusher aldri til `main` og merger aldri, så dette er alltid reversibelt uten å røre hovedbranchen.
 4. **En kjøring brukte `--allow-unprotected-base`** — hendelsen `base_protection_overridden` viser at kjøringen gikk uten beskyttelse og hva som manglet. Aktiver rulesetet før neste kjøring.
-5. **Rulle tilbake selve orkestratoren** — den skriver aldri utenfor sine egne worktrees, status- og auditkataloger under kjøring; `git revert` av commiten som introduserte den er trygt.
+5. **En kjøring brukte `--unsafe-host`** — hendelsen `sandbox_disabled` viser at implementereren og verifiseringen kjørte på verten. Regn alle filer og all legitimasjon orkestratorens bruker kan lese som synlig for leverandøren, og roter det som betyr noe.
+6. **Rulle tilbake selve orkestratoren** — den skriver aldri utenfor sine egne worktrees, status- og auditkataloger under kjøring; `git revert` av commiten som introduserte den er trygt.

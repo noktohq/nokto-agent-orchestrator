@@ -31,6 +31,11 @@ vi.mock('../../src/orchestrator/secretGate.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/orchestrator/secretGate.js')>()),
   assertBranchFreeOfSecrets: vi.fn(),
 }));
+vi.mock('../../src/orchestrator/commit.js', () => ({ commitImplementation: vi.fn() }));
+vi.mock('../../src/sandbox/runner.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/sandbox/runner.js')>()),
+  openRunner: vi.fn(),
+}));
 vi.mock('../../src/orchestrator/pr.js', () => ({ createTaskPullRequest: vi.fn() }));
 vi.mock('../../src/security/scope.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/security/scope.js')>()),
@@ -60,6 +65,8 @@ const { assertDiffWithinScope } = await import('../../src/security/scope.js');
 const { gitConfigDigest, assertGitConfigUnchanged } =
   await import('../../src/security/gitIntegrity.js');
 const { assertBaseBranchProtected } = await import('../../src/security/baseProtection.js');
+const { commitImplementation } = await import('../../src/orchestrator/commit.js');
+const { openRunner } = await import('../../src/sandbox/runner.js');
 const { runTask, resumeTask } = await import('../../src/orchestrator/pipeline.js');
 const { TaskStore } = await import('../../src/orchestrator/taskStore.js');
 
@@ -123,6 +130,15 @@ function crashedDuringVerify(c: TaskContract, oldWorktree: string): TaskState {
   };
 }
 
+/** Runner-stub: pipelinen sender den videre til implementerer og verifisering. */
+const fakeRunner = {
+  kind: 'docker' as const,
+  agentBin: vi.fn(),
+  availableAgents: vi.fn(),
+  exec: vi.fn(),
+  close: vi.fn(),
+};
+
 describe('kjente hull i pipelinen', () => {
   let dir: string;
   let config: OrchestratorConfig;
@@ -158,6 +174,9 @@ describe('kjente hull i pipelinen', () => {
       problems: [],
       warnings: [],
     });
+    vi.mocked(openRunner).mockResolvedValue(fakeRunner);
+    fakeRunner.close.mockResolvedValue(undefined);
+    vi.mocked(commitImplementation).mockResolvedValue({ committed: true, headSha: 'b'.repeat(40) });
     vi.mocked(planTask).mockResolvedValue(plan);
     vi.mocked(validatePlan).mockResolvedValue({ approved: true, reasons: [] });
     let n = 0;

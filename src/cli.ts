@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { randomBytes } from 'node:crypto';
 import { Command } from 'commander';
 import { loadConfig, ConfigError } from './config.js';
 import { runDoctor } from './providers/detect.js';
@@ -10,6 +11,8 @@ import { runTask, resumeTask, cancelTask } from './orchestrator/pipeline.js';
 import { TaskStore, TaskStoreError } from './orchestrator/taskStore.js';
 import { BaseBranchProtectionError, checkBaseBranchProtection } from './security/baseProtection.js';
 import { loadTaskContract } from './orchestrator/contractIo.js';
+import { openRunner, SandboxUnavailableError } from './sandbox/runner.js';
+import { inspectSandbox } from './sandbox/docker.js';
 import type { TaskContract, TaskPlan } from './types.js';
 
 function printJson(value: unknown): void {
@@ -30,6 +33,9 @@ function stubPlan(contract: TaskContract): TaskPlan {
   };
 }
 
+const UNSAFE_HOST_HELP =
+  'kjør implementerer og verifisering direkte på verten UTEN sandbox: agenten kan lese alt brukeren kan lese og nå hele nettet (auditeres)';
+
 const program = new Command();
 program
   .name('nokto-agent')
@@ -41,7 +47,7 @@ program
 program
   .command('doctor')
   .description(
-    'Sjekker faktisk tilgjengelighet av claude/codex/gh-CLI, GEMINI_API_KEY og GITHUB_TOKEN'
+    'Sjekker faktisk tilgjengelighet av claude/codex/gh-CLI, GEMINI_API_KEY, GITHUB_TOKEN og Docker-sandboxen'
   )
   .option(
     '--base-branch <gren>',
@@ -50,9 +56,10 @@ program
   .action(async (opts: { baseBranch?: string }) => {
     const config = loadConfig();
     const report = await runDoctor(config);
+    const sandbox = await inspectSandbox();
     if (opts.baseBranch) {
       const baseBranchProtection = await checkBaseBranchProtection(config, opts.baseBranch);
-      printJson({ providers: report, baseBranchProtection });
+      printJson({ providers: report, sandbox, baseBranchProtection });
       if (!baseBranchProtection.ok) {
         process.stderr.write(
           `Advarsel: basegrenen "${opts.baseBranch}" oppfyller ikke kravene: ${baseBranchProtection.problems.join(' ')}\n`
@@ -60,7 +67,10 @@ program
         process.exitCode = 1;
       }
     } else {
-      printJson(report);
+      printJson({ providers: report, sandbox });
+    }
+    if (!sandbox.available) {
+      process.stderr.write(`Advarsel: sandboxen er utilgjengelig — ${sandbox.detail}\n`);
     }
     // Gemini teller ikke som implementerer — den kan kun brukes til gjennomgangsroller.
     const implementerAvailable = report.some(
@@ -95,12 +105,14 @@ program
     '--allow-unprotected-base',
     'kjør selv om basegrenen ikke krever PR med godkjenning og blokkerer force-push (auditeres)'
   )
-  .action(async (opts: { task: string; allowUnprotectedBase?: boolean }) => {
+  .option('--unsafe-host', UNSAFE_HOST_HELP)
+  .action(async (opts: { task: string; allowUnprotectedBase?: boolean; unsafeHost?: boolean }) => {
     const config = loadConfig();
     const contract = loadTaskContract(opts.task);
     const store = new TaskStore(config.stateDir);
     const state = await runTask({ config, store }, contract, {
       allowUnprotectedBase: opts.allowUnprotectedBase === true,
+      unsafeHost: opts.unsafeHost === true,
     });
     printJson(state);
     if (state.phase === 'failed') process.exitCode = 1;
@@ -141,12 +153,21 @@ program
   .description('Kjører testRequirements.commands fra oppgavekontrakten i en gitt mappe')
   .requiredOption('--task <fil>', 'sti til oppgavekontrakt (YAML/JSON)')
   .requiredOption('--worktree <sti>', 'sti til arbeidskatalogen som skal verifiseres')
-  .action(async (opts: { task: string; worktree: string }) => {
+  .option('--unsafe-host', UNSAFE_HOST_HELP)
+  .action(async (opts: { task: string; worktree: string; unsafeHost?: boolean }) => {
     const config = loadConfig();
     const contract = loadTaskContract(opts.task);
-    const result = await runVerify(config, contract, opts.worktree);
-    printJson(result);
-    if (!result.passed) process.exitCode = 1;
+    // Egen id per kjøring: en samtidig "run" av samme oppgave har sin egen sandbox.
+    const runner = await openRunner(config, `verify-${randomBytes(3).toString('hex')}`, {
+      unsafeHost: opts.unsafeHost === true,
+    });
+    try {
+      const result = await runVerify(config, contract, opts.worktree, runner);
+      printJson(result);
+      if (!result.passed) process.exitCode = 1;
+    } finally {
+      await runner.close();
+    }
   });
 
 program
@@ -181,16 +202,20 @@ program
     '--allow-unprotected-base',
     'kjør selv om basegrenen ikke krever PR med godkjenning og blokkerer force-push (auditeres)'
   )
-  .action(async (opts: { taskId: string; allowUnprotectedBase?: boolean }) => {
-    const config = loadConfig();
-    const store = new TaskStore(config.stateDir);
-    if (!store.exists(opts.taskId)) fail(`Ingen lagret oppgave med id "${opts.taskId}".`);
-    const state = await resumeTask({ config, store }, opts.taskId, {
-      allowUnprotectedBase: opts.allowUnprotectedBase === true,
-    });
-    printJson(state);
-    if (state.phase === 'failed') process.exitCode = 1;
-  });
+  .option('--unsafe-host', UNSAFE_HOST_HELP)
+  .action(
+    async (opts: { taskId: string; allowUnprotectedBase?: boolean; unsafeHost?: boolean }) => {
+      const config = loadConfig();
+      const store = new TaskStore(config.stateDir);
+      if (!store.exists(opts.taskId)) fail(`Ingen lagret oppgave med id "${opts.taskId}".`);
+      const state = await resumeTask({ config, store }, opts.taskId, {
+        allowUnprotectedBase: opts.allowUnprotectedBase === true,
+        unsafeHost: opts.unsafeHost === true,
+      });
+      printJson(state);
+      if (state.phase === 'failed') process.exitCode = 1;
+    }
+  );
 
 program
   .command('cancel')
@@ -211,7 +236,8 @@ try {
   if (
     err instanceof ConfigError ||
     err instanceof TaskStoreError ||
-    err instanceof BaseBranchProtectionError
+    err instanceof BaseBranchProtectionError ||
+    err instanceof SandboxUnavailableError
   ) {
     fail(err.message);
   }

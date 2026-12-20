@@ -5,11 +5,13 @@ project: nokto-agent-orchestrator — agentisk kodeleveranse via PR
 repo: noktohq/nokto-agent-orchestrator
 state: active
 phase: v1 i bruk; P0-herding etter revisjon desember 2026
-now: 'P0 uke 2–3 (P0-5, P0-6, P0-7) ferdig på grenen nokto/intelligent-shannon-gwszpl, venter på PR og
-  CI'
+now: 'P0-2 (implementerer og verifisering i Docker-sandbox, orkestrator-commit, S4/S5) ferdig på grenen
+  nokto/intelligent-shannon-gwszpl, venter på PR og CI'
 next:
-  - 'P0-2: implementerer og verifisering i sandbox (egen OS-bruker eller container uten push-legitimasjon;
-    push-vakten begrenser ikke agentprosessen, se SECURITY.md; lukker S4/S5 i tests/security/knownGaps.test.ts)'
+  - 'Verifiser P0-2 med ekte modellkall: Claude og Codex som implementerer i sandboxen, Codex sin egen
+    Linux-sandbox inne i containeren, og om Codex trenger chatgpt.com med API-nøkkel'
+  - 'Verifiser DNS fra containeren på internt Docker-nett som mulig eksfiltreringskanal (ukjent; testverten
+    har ingen ekstern DNS)'
   - 'P1-1: strukturert output fra leverandørene og typevalidering av planen (F12 i
     tests/security/knownGaps.test.ts)'
   - 'P1-3: resume, retry og cancel (A3–A6 i tests/orchestrator/knownGaps.test.ts)'
@@ -22,14 +24,22 @@ waiting:
 blockers: []
 decisions_needed: []
 done:
+  - what: 'P0-2 etter revisjon: implementerer og verifisering i Docker-sandbox med skrivebeskyttet rotfilsystem,
+      tom HOME, cap-drop ALL, no-new-privileges, PID-grense, skrivebeskyttet git-katalog med sanert konfig,
+      internt nett med egress-proxy og eksakt vertsallowlist, allowlist-miljø uten vertsvariabler; feiler
+      lukket uten Docker, --unsafe-host auditeres; orkestratoren committer i stedet for agenten; S3 (miljø som
+      allowlist), S4 (innebygd tolkerkode) og S5 (git-mutasjoner i repo-roten) lukket'
+    at: '2026-12-19'
+    evidence: 'grenen nokto/intelligent-shannon-gwszpl, commit 43b9b6c; vitest 34 filer, 378 bestått,
+      5 forventede feil, 17 hoppet over; sandbox-akseptanse 8/8 mot Docker 29.9.3'
   - what: 'P0 uke 2–3 etter revisjon: hemmelighetsport før gjennomgang, før push og på PR-tekst med 11/11
       formater og karantene av grenen (P0-5); review som feiler lukket med zod-validering, major/blocker
       blokkerer, ingen kutting av diff, uavhengig leverandør påkrevd (P0-6); hardblokk for agent-, CI-,
       IDE-, hook-, pakkebehandler- og skannerkonfigurasjon og hemmelighetsfiler, beskyttede filer med
       allowProtectedPaths og immutablePaths (P0-7)'
     at: '2026-12-18'
-    evidence: 'grenen nokto/intelligent-shannon-gwszpl, commit a71ccb5; vitest 27 filer, 316 bestått,
-      11 forventede feil, 9 hoppet over'
+    evidence: 'PR #14, merge-commit 78a7d6f på main; CI grønn (validate, cli-contract, security); vitest
+      27 filer, 316 bestått, 11 forventede feil, 9 hoppet over'
   - what: 'P0 uke 1 etter revisjon: Codex-argv rettet og kontrakttest mot ekte CLI med CI-jobb (P0-1),
       preflight for grenbeskyttelse (P0-3), prosessgruppe-drap med SIGKILL-eskalering (P0-4),
       tilstandsintegritet med id-validering, lås, dry-run-navnerom og zod ved lasting (P0-8),
@@ -93,55 +103,70 @@ milestones:
     evidence: 'PR #13, merge-commit d9789ee på main'
   - id: p0-uke-2-3
     title: 'P0 uke 2–3 etter revisjon: hemmelighetsport, review som feiler lukket, utvidet blokkliste'
+    status: done
+    date: '2026-12-19'
+    evidence: 'PR #14, merge-commit 78a7d6f på main'
+  - id: p0-2
+    title: 'P0-2 etter revisjon: sandbox for implementerer og verifisering'
     status: in_progress
-    date: '2026-12-18'
-    evidence: 'grenen nokto/intelligent-shannon-gwszpl, commit a71ccb5 — ikke flettet til main'
+    date: '2026-12-19'
+    evidence: 'grenen nokto/intelligent-shannon-gwszpl, commit 43b9b6c — ikke flettet til main'
 environment:
-  runtime: Node 20+, pnpm 9; claude/codex CLI; GEMINI_API_KEY valgfritt
+  runtime: Node 20+, pnpm 9; claude/codex CLI på verten; Docker og sandbox-image (sandbox/Dockerfile);
+    GEMINI_API_KEY valgfritt
   deploy: CLI/MCP-prosess lokalt; deploy/cloudrun for endepunkt
   url: null
   notes: null
 production_status: unknown
 production_note: deploy/cloudrun finnes; om Cloud Run-tjenesten kjører nå er ukjent.
 branch: main
-last_verified_commit: d9789ee
+last_verified_commit: 78a7d6f
 last_checkpoint:
-  at: '2026-12-18'
+  at: '2026-12-19'
   branch: nokto/intelligent-shannon-gwszpl
-  commit: a71ccb5
+  commit: 43b9b6c
   dirty: false
   done:
-    - 'P0-5: src/security/secretScan.ts med 11/11 formater; src/orchestrator/secretGate.ts skanner hver commit
-      (patch, melding, forfatter) før gjennomgang og før push, og PR-tekst før opprettelse; treff gir failed
-      og grenen i karantene'
-    - 'P0-6: review-JSON validert med zod, ukjent alvorlighetsgrad = blocker, major/blocker blokkerer, diff over
-      100 000 tegn avvises, review av nøyaktig base..head, constraints.requireIndependentReview'
-    - 'P0-7: utvidet HARD_BLOCKED_GLOBS, PROTECTED_GLOBS med scope.allowProtectedPaths, scope.immutablePaths
-      på nettodiffen'
-    - 'README, README.no, RUNBOOK, RUNBOOK.no, SECURITY.md og tasks/example.yaml oppdatert'
-    - 'Kjente hull S6, S10, F13 og A1 lukket og flyttet til vanlige tester; 11 it.fails gjenstår (S4, S5, F12,
-      A3–A6)'
+    - 'src/sandbox/: Runner-grensesnitt med DockerSandbox og HostRunner; openRunner feiler lukket med
+      sandbox_unavailable, --unsafe-host/unsafeHost gir sandbox_disabled'
+    - 'Container per kall: --read-only, tmpfs-HOME, cap-drop ALL, no-new-privileges, pids-limit, --init,
+      --pull never; worktree rw, git-katalog ro, sanert git-konfig ro; containeren fjernes også ved timeout'
+    - 'sandbox/egress-proxy.mjs: bare CONNECT til eksakte vert:port; internt nett, egress-proxy som eneste
+      utgang; standard api.anthropic.com, api.openai.com, registry.npmjs.org'
+    - 'src/sandbox/env.ts: allowlist-miljø for agent (vert og container) og verifisering (ingen
+      leverandørnøkler, tom HOME); agentEnv-denylist fjernet fra gitIntegrity.ts'
+    - 'src/orchestrator/commit.ts: orkestratoren committer worktreet med fast identitet, uten hooks og
+      signering, etter sjekk av konfig-fingeravtrykket; audit implementation_committed'
+    - 'Allowlist: S4 (node -e/-p, python3 -c, stdin-skript, npx uten --no, npm exec, pnpm dlx/create
+      blokkert), S5 (bare lesende git i repo-roten, interne mutasjoner merket)'
+    - 'sandbox/Dockerfile med låste CLI-versjoner, CI-jobb sandbox, doctor og agent_doctor rapporterer
+      sandbox'
+    - 'README, README.no, RUNBOOK, RUNBOOK.no og SECURITY.md oppdatert'
   verified:
-    - 'pnpm lint, pnpm format:check, pnpm typecheck, pnpm test (316 bestått, 11 forventede feil, 9 hoppet over),
-      pnpm build — lokalt 2026-12-18'
-    - 'Alle 11 it.fails feiler på AssertionError når .fails fjernes'
-    - 'NOKTO_CLI_CONTRACT=1 vitest run tests/contract: 8/8 mot claude 2.1.352 og codex 0.179.0'
-    - 'Falske positiver: 21 960 filer i node_modules/.pnpm ga 15 treff, alle i testfiler (9 url-credentials,
-      6 jwt); repoets src ga 0'
-    - gitleaks 8.28.0 over src, tests og endret dokumentasjon uten funn
-    - 'CI på main for d9789ee: success'
-    - 'GitHub-API for main 2026-12-18: rulesets [] og 404 "Branch not protected"'
+    - 'pnpm lint, format:check, typecheck, test (378 bestått, 5 forventede feil, 17 hoppet over), build —
+      lokalt 2026-12-19'
+    - 'NOKTO_SANDBOX_DOCKER=1 vitest run tests/sandbox: 35/35 (6 filer) mot Docker 29.9.3 og lokalt bygget
+      sandbox-image (claude 2.1.352, codex 0.179.0); de 8 integrasjonstestene også mot node:22-bookworm'
+    - 'NOKTO_CLI_CONTRACT=1 vitest run tests/contract: 8/8'
+    - 'Begge CLI-ene startet i sandboxen og brukte HTTPS_PROXY; med leverandørvertene utenfor allowlisten ble
+      all trafikk avvist (claude: api.anthropic.com; codex: api.openai.com, chatgpt.com, github.com,
+      api.github.com)'
+    - 'doctor mot ekte Docker: available true med image, advarsel med byggeinstruks uten image'
+    - 'run uten Docker: exit 1, audit sandbox_unavailable, ingen status lagret'
+    - 'CI på main for 78a7d6f: success'
   not_verified:
+    - 'apt-steget i sandbox/Dockerfile (deb.debian.org blokkert i testmiljøet; bygges i CI-jobben sandbox)'
     - CI på grenen (kjører først på pull request)
-    - Ende-til-ende-kjøring med ekte implementerer og reviewer mot et reelt repo
-    - Hemmelighetsporten mot ekte agentoutput
-    - Preflight mot en gren med aktivt ruleset (main har ingen beskyttelse)
+    - Ekte modellkall og ende-til-ende-kjøring med implementerer i sandboxen
+    - Codex sin egen Linux-sandbox inne i containeren
+    - DNS fra containeren på internt nett
+    - Rootless Docker og Docker Desktop
   remaining:
-    - P0-2 sandbox for implementerer og verifisering (se next)
     - P1-1 strukturert output, P1-3 resume/retry/cancel
     - Kostnad lagres ikke, og timeoutMinutes håndheves ikke per oppgave (P1-2)
+    - Planlegger og reviewere kjører fortsatt på verten (lesetilgang)
   blockers: []
-  next_action: Opprett PR fra nokto/intelligent-shannon-gwszpl og la CI kjøre
+  next_action: Opprett PR fra nokto/intelligent-shannon-gwszpl og la CI kjøre, inkludert jobben sandbox
 last_session: null
 security_findings:
   - what: allowedPaths håndheves ikke strukturelt mot implementerers diff (kjent gap)
@@ -186,11 +211,23 @@ security_findings:
     status: open
     ref: 'SECURITY.md: Known limitations'
     since: '2026-12-18'
-  - what: Implementereren kjører uten sandbox som samme OS-bruker
-    status: open
-    ref: 'SECURITY.md: Known limitations'
+  - what: 'Implementereren og verifiseringen kjører uten sandbox som samme OS-bruker (S1)'
+    status: mitigated
+    ref: 'SECURITY.md: Sandbox; --unsafe-host gjenåpner det og auditeres som sandbox_disabled'
     since: '2026-12-18'
-updated_at: '2026-12-18T22:19:00Z'
+  - what: 'Miljøet til agent og verifisering var filtrert med denylist (S3)'
+    status: mitigated
+    ref: 'SECURITY.md: Git integrity (No tokens for the agent); src/sandbox/env.ts'
+    since: '2026-12-18'
+  - what: 'Binær-allowlisten tillot innebygd tolkerkode (S4) og git-mutasjoner i repo-roten (S5)'
+    status: mitigated
+    ref: 'README: Security (Binary allowlist, Git subcommand rules); tests/security/allowlist.test.ts'
+    since: '2026-12-18'
+  - what: 'Leverandørnøkkelen er lesbar for agenten i containeren; leverandørvertene er tillatt'
+    status: accepted
+    ref: 'SECURITY.md: Known limitations'
+    since: '2026-12-19'
+updated_at: '2026-12-19T20:15:00Z'
 sources:
   - README.md
   - RUNBOOK.md

@@ -2,7 +2,8 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { runCommand, tail } from './exec.js';
-import { agentEnv } from '../security/gitIntegrity.js';
+import { agentEnv } from '../sandbox/env.js';
+import type { Runner } from '../sandbox/runner.js';
 import type { OrchestratorConfig } from '../config.js';
 
 /**
@@ -30,6 +31,8 @@ export interface RunCodexOptions {
   repoRoot: string;
   /** Overstyrer config.codexSandbox — bruk "read-only" for review-/analyseoppgaver. */
   sandboxOverride?: 'read-only' | 'workspace-write';
+  /** Hvor CLI-en kjører. Utelatt: på verten med allowlist-miljø. Se RunClaudeOptions.runner. */
+  runner?: Runner;
 }
 
 export interface CodexOutcome {
@@ -80,15 +83,25 @@ export async function runCodex(
       throw new Error(`Codex-sandbox "${sandbox}" er ikke tillatt av orkestratoren.`);
     }
     const argv = buildCodexArgv(prompt, config, { cwd: opts.cwd, sandbox, outputFile });
+    const timeoutMs = config.codexTimeoutSec * 1000;
 
-    const res = await runCommand(argv, {
-      cwd: opts.cwd,
-      repoRoot: opts.repoRoot,
-      timeoutMs: config.codexTimeoutSec * 1000,
-      skipAllowlist: true,
-      // Agenten skal ikke arve GITHUB_TOKEN o.l.: da kunne den pushe selv, utenom push-vakten.
-      env: agentEnv(),
-    });
+    const res = opts.runner
+      ? await opts.runner.exec({
+          purpose: 'agent',
+          argv: [opts.runner.agentBin('codex', config.codexBin), ...argv.slice(1)],
+          cwd: opts.cwd,
+          timeoutMs,
+          // Resultatfilen skrives av Codex i containeren og leses her etterpå.
+          writableDirs: [tmpDir],
+        })
+      : await runCommand(argv, {
+          cwd: opts.cwd,
+          repoRoot: opts.repoRoot,
+          timeoutMs,
+          skipAllowlist: true,
+          // Allowlist-miljø: ingen GITHUB_TOKEN, sky- eller databasenøkler (se sandbox/env.ts).
+          env: agentEnv(),
+        });
 
     let finalMessage = '';
     try {

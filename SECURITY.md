@@ -18,8 +18,9 @@ controls before a human ever sees a pull request. See the "Security" table
 in [README.md](README.md) for the full control list (argument-based process
 execution, binary allowlist, Git subcommand rules, force-push blocking, main
 branch protection, base-branch preflight, worktree isolation, secret
-scanning, audit-log redaction, Codex sandbox hard block, runtime provider
-verification, process-group control, task state integrity).
+scanning, Docker sandbox, orchestrator commit, audit-log redaction, Codex
+sandbox hard block, runtime provider verification, process-group control,
+task state integrity).
 
 Two boundaries worth calling out explicitly:
 
@@ -32,6 +33,78 @@ Two boundaries worth calling out explicitly:
   attempt (before review, so also after each correction) and again right
   before push in `pr.ts`. See "Scope guard" below.
 - **Pushes only reach agent branches.** See "Push guard" below.
+- **The implementer runs in a container.** It can write the worktree and
+  nothing else, sees no host credentials and reaches only allowlisted hosts.
+  See "Sandbox" below.
+
+## Sandbox
+
+`src/sandbox/` runs the implementer and the verification commands in Docker.
+`openRunner` opens one sandbox per task (and one per standalone `verify`);
+every call runs in a new container that is removed afterwards
+(`docker rm -f`, also on timeout).
+
+Container (`buildContainerArgv` in `src/sandbox/docker.ts`):
+
+- `--read-only` root filesystem, tmpfs for `/tmp` and an empty HOME
+  (`/home/agent`), `--cap-drop ALL`, `--security-opt no-new-privileges`,
+  `--pids-limit` (default 1024), `--init`, `--pull never`, and the
+  orchestrator's uid:gid (`0:0` with rootless Docker, which maps to the
+  orchestrator's user).
+- Mounts: the worktree read-write; the repository's shared Git directory
+  read-only; over its `config` a sanitized copy, read-only. Codex also gets
+  its own temporary directory for the last message. Nothing else from the
+  host is mounted: no `~/.gitconfig`, `~/.ssh`, `~/.config/gh`, `~/.claude`
+  or `~/.codex`.
+- The sanitized Git config (`src/sandbox/gitConfig.ts`) keeps only
+  `core.repositoryformatversion`, `filemode`, `bare`, `ignorecase`,
+  `precomposeunicode`, `symlinks`, `logallrefupdates` and the
+  `extensions.*` keys the repository format needs, with simple values. No
+  remotes, `url.*`, `credential.*`, `http.*`, `filter.*`, `core.hooksPath`,
+  `core.sshCommand` or `include*`. With the Git directory read-only, the
+  agent can neither commit nor push from the container.
+- Environment: built from an allowlist, not from the host environment.
+  Every call gets HOME, `LANG`, `CI=1` and the proxy variables. The agent
+  also gets the provider variables `ANTHROPIC_API_KEY`,
+  `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_OAUTH_TOKEN`,
+  `OPENAI_API_KEY`, `OPENAI_BASE_URL` and `CODEX_API_KEY`, passed by name so
+  the values never appear in an argv. Verification gets none of them.
+
+Network: the container sits on an `--internal` Docker network. Its only
+exit is an egress proxy (`sandbox/egress-proxy.mjs`) in its own container,
+connected to that network and to a second, outbound one. The proxy accepts
+only `CONNECT` to exact `host:port` pairs on its allowlist:
+`api.anthropic.com`, `api.openai.com` and `registry.npmjs.org` on port 443,
+plus `AGENT_SANDBOX_ALLOW_HOSTS`. Every other request gets 403 and is logged
+as `deny`. A connection that ignores `HTTPS_PROXY` has no route out.
+
+Failure: missing Docker, missing image, invalid settings or a proxy that
+does not start fail the task before any state is stored, audited as
+`sandbox_unavailable`. A ready sandbox is audited as `sandbox_ready`.
+`--unsafe-host` (MCP: `unsafeHost`) runs on the host instead and is audited
+as `sandbox_disabled`; then the agent gets `agentEnv()` (an allowlist of
+names) and verification `verifyEnv()` with an empty temporary HOME, but
+nothing bounds file or network access.
+
+`tests/sandbox/docker.integration.test.ts` checks this against real Docker
+(`NOKTO_SANDBOX_DOCKER=1`): host credential files are invisible, unlisted
+hosts and ports get 403, an allowed host is reachable through the proxy and
+not directly, foreign variables are absent, Git has no remote and cannot
+commit or push, only the worktree is writable, a timeout removes the
+container, and `close()` removes proxy and networks.
+
+## Orchestrator commit
+
+The implementer is told not to commit, and the Claude implementer is denied
+the Git commands that could reach a remote or rewrite refs. After a
+successful implementation the pipeline checks the config fingerprint, then
+`commitImplementation` (`src/orchestrator/commit.ts`) commits every change
+in the worktree: `git add --all` and `git commit --no-verify` with
+`commit.gpgsign=false`, hooks and fsmonitor off, no system or global config,
+and a fixed identity (`AGENT_COMMIT_NAME`/`AGENT_COMMIT_EMAIL`, default
+`nokto-agent <nokto-agent@noreply.invalid>`). The new head is recorded as
+`implementation_committed`. The scope guard, the secret scan, the review and
+the push all work on that commit.
 
 ## Scope guard
 
@@ -185,10 +258,11 @@ the matched text. A clean scan before review is recorded as
 
 ## Git integrity between attempts and before push
 
-Refs, objects and `.git/config` are shared by all worktrees, and the
-implementer runs as the same OS user as the orchestrator.
-`src/security/gitIntegrity.ts` keeps it from steering the orchestrator's own
-Git calls:
+Refs, objects and `.git/config` are shared by all worktrees. In the sandbox
+the implementer sees them read-only; with `--unsafe-host` it runs as the same
+OS user as the orchestrator and can write them.
+`src/security/gitIntegrity.ts` keeps either case from steering the
+orchestrator's own Git calls:
 
 - **Base fetched with an orchestrator-owned refspec.** `createWorktree` runs
   `git fetch --no-tags origin +refs/heads/<base>:refs/nokto/base/<task>` and
@@ -217,12 +291,17 @@ Git calls:
 --no-renames --ignore-submodules=none` with replace objects off, so
   `* -diff` in `.gitattributes` or `.git/info/attributes` cannot turn content
   into "Binary files differ". Truncated or failed output stops the push.
-- **No tokens for the agent.** The Claude and Codex CLIs and the verify
-  commands (which run `package.json` scripts the agent may have written) get
-  `agentEnv()`: no `GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_*TOKEN`,
-  `GEMINI_API_KEY`, `NPM_TOKEN`, `NODE_AUTH_TOKEN`, `SSH_AUTH_SOCK` or `GIT_*`.
-  The Claude implementer also gets `--disallowedTools` for `git push`,
-  `git config`, `git remote`, `git update-ref`, `git replace`,
+- **No tokens for the agent.** Agent and verification environments are
+  built from allowlists (`src/sandbox/env.ts`), never by removing names from
+  the host environment. On the host, `agentEnv()` passes `PATH`, `HOME`,
+  locale, terminal, proxy and CA variables and the `CLAUDE_*`,
+  `ANTHROPIC_*`, `OPENAI_*` and `CODEX_*` prefixes; `verifyEnv()` passes no
+  provider variables and an empty HOME. `GITHUB_TOKEN`, `GH_TOKEN`,
+  `GEMINI_API_KEY`, `NPM_TOKEN`, `AWS_*`, `DATABASE_URL`, `SSH_AUTH_SOCK`
+  and `GIT_*` never reach either. In the sandbox the environment is smaller
+  still (see "Sandbox"). The Claude implementer also gets
+  `--disallowedTools` for `git push`, `git credential`, `git send-pack`,
+  `git bundle`, `git config`, `git remote`, `git update-ref`, `git replace`,
   `git symbolic-ref`, `git fetch`, `git worktree`, `git submodule`,
   `git filter-branch` and global options (`git -c`, `git -C`, `git --…`).
 
@@ -289,7 +368,10 @@ rest of the group is killed, so background processes started by an agent or
 a test command do not outlive the step. The promise resolves even if a
 detached descendant keeps stdout open. Groups still alive when the
 orchestrator exits (including on SIGINT, SIGTERM and SIGHUP) are killed. A
-process that calls `setsid()` leaves the group and is not reached.
+process that calls `setsid()` leaves the group and is not reached. In the
+sandbox the process group is the Docker CLI; the container itself is removed
+with `docker rm -f` when the call ends, so a `setsid()` process inside it
+does not survive either.
 
 ## Task state
 
@@ -309,10 +391,10 @@ process that calls `setsid()` leaves the group and is not reached.
 
 - **Known gaps are tests.** `tests/security/knownGaps.test.ts` and
   `tests/orchestrator/knownGaps.test.ts` describe the desired behaviour as
-  expected failures (`it.fails`): interpreters (`node -e`, `npx -y`,
-  `python3 -c`) and Git mutations in the repository root allowed by the
-  binary allowlist (S4, S5), plan JSON not validated by type (F12), and
-  resume, retry and cancel semantics (A3–A6).
+  expected failures (`it.fails`): plan JSON not validated by type (F12), and
+  resume, retry and cancel semantics (A3–A6). Inline interpreter code (S4)
+  and Git mutations in the repository root (S5) are now blocked by the
+  allowlist and tested as regular tests.
 - **The secret scanner only knows its patterns.** A secret in a format it has
   no rule for, or split across lines or files, is not found. gitleaks runs in
   this repository's own CI over pull-request commits, not inside the pipeline: it honours inline
@@ -331,16 +413,47 @@ process that calls `setsid()` leaves the group and is not reached.
   access. A token whose owner is on a bypass list can still push to the base
   branch. The check runs once when a run starts.
 
-- **The push guard does not bound the agent process.** It checks the
-  orchestrator's own `git push`. The implementer runs as the same OS user with
-  `Bash(node *)` and `Bash(python3 *)`, so it can still write to `.git`, to
-  `~/.gitconfig` or to credential stores on disk, and reach the network. The
-  tokens in the orchestrator's environment are no longer passed to it, and the
-  config fingerprint, locked base and remote-base check stop the orchestrator
-  from acting on what it changed, but credentials stored outside the
-  environment (for example `gh auth` files or an SSH key without a passphrase)
-  remain reachable. Run the implementer as a separate OS user or in a
-  container without push credentials for a hard boundary.
+- **`--unsafe-host` is not a sandbox.** It runs the implementer as the
+  orchestrator's OS user. The agent can then write to `.git`, to
+  `~/.gitconfig` or to credential stores on disk, read `gh auth` files or SSH
+  keys, and reach any host. Verification still runs `package.json` scripts
+  the agent may have written. The config fingerprint, locked base and
+  remote-base check stop the orchestrator from acting on what it changed;
+  nothing stops the agent from using what it can read.
+- **The provider key is visible to the agent.** In the container,
+  `ANTHROPIC_API_KEY`/`CODEX_API_KEY` and the other provider variables are
+  readable by every process the agent starts, including scripts it writes.
+  The allowlist limits where they can be sent, but the provider hosts
+  themselves are allowed. Use a key with a spending limit.
+- **The agent can read the whole object store.** The shared Git directory is
+  mounted read-only, so objects and refs from every branch in the local
+  repository are readable, not only the base.
+- **Planner and reviewers run on the host.** Claude (plan mode, repository
+  root) and Codex (read-only sandbox, worktree) run outside Docker with
+  `agentEnv()`. They do not write files, but they can read what the
+  orchestrator's user can read.
+- **Codex's own sandbox inside Docker is not verified.** Codex starts its
+  commands under its own Linux sandbox. Whether that works inside the
+  container (no capabilities, `no-new-privileges`) has not been tested with
+  a real model call. The container is the boundary either way.
+- **`git add` runs repository filters.** The orchestrator's commit runs on
+  the host and applies clean filters configured in the repository's own
+  config (for example Git LFS) to files the agent marks in
+  `.gitattributes`. The agent cannot define or change a filter: the config
+  is read-only in the sandbox and fingerprinted before the commit.
+- **Docker must run on the orchestrator's host.** The worktree is
+  bind-mounted by path. A remote `DOCKER_HOST` mounts paths on the remote
+  machine and is not supported.
+- **DNS from the container is not verified.** The container uses Docker's
+  embedded resolver. Whether it answers external names on an `--internal`
+  network was not tested: the test host has no external DNS. Connections
+  still have no route out except the proxy; DNS queries as an exfiltration
+  channel are ukjent.
+- **Only HTTPS through the proxy.** The proxy tunnels `CONNECT` only, so an
+  `http://` `ANTHROPIC_BASE_URL` or registry does not work in the sandbox.
+  In a test where every provider host was denied, Codex also tried
+  `chatgpt.com`, `github.com` and `api.github.com`; whether it needs them
+  with an API key is ukjent.
 - The config fingerprint is taken when a task starts. Tampering left behind
   by an earlier task in the same repository is not detected.
 - `info/attributes` and `.git/info/exclude` are not fingerprinted. Attributes

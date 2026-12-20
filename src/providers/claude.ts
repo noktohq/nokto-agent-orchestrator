@@ -1,5 +1,6 @@
 import { runCommand, tail } from './exec.js';
-import { agentEnv } from '../security/gitIntegrity.js';
+import { agentEnv } from '../sandbox/env.js';
+import type { Runner } from '../sandbox/runner.js';
 import type { OrchestratorConfig } from '../config.js';
 
 /**
@@ -42,6 +43,11 @@ export interface RunClaudeOptions {
   allowedTools?: string[];
   /** Verktøy agenten aldri får bruke, også når de matcher allowedTools. */
   disallowedTools?: string[];
+  /**
+   * Hvor CLI-en kjører. Utelatt: på verten med allowlist-miljø (planlegger og gjennomgang).
+   * Implementereren får alltid en runner (Docker-sandbox, eller verten med --unsafe-host).
+   */
+  runner?: Runner;
 }
 
 export interface ClaudeOutcome {
@@ -60,7 +66,7 @@ export interface ClaudeOutcome {
 export function buildClaudeArgv(
   prompt: string,
   config: Pick<OrchestratorConfig, 'claudeBin' | 'claudeModel' | 'claudeMaxBudgetUsd'>,
-  opts: Omit<RunClaudeOptions, 'cwd' | 'repoRoot'>
+  opts: Omit<RunClaudeOptions, 'cwd' | 'repoRoot' | 'runner'>
 ): string[] {
   const argv: string[] = [
     config.claudeBin,
@@ -92,15 +98,23 @@ export async function runClaude(
   opts: RunClaudeOptions
 ): Promise<ClaudeOutcome> {
   const argv = buildClaudeArgv(prompt, config, opts);
+  const timeoutMs = config.claudeTimeoutSec * 1000;
 
-  const res = await runCommand(argv, {
-    cwd: opts.cwd,
-    repoRoot: opts.repoRoot,
-    timeoutMs: config.claudeTimeoutSec * 1000,
-    skipAllowlist: true,
-    // Agenten skal ikke arve GITHUB_TOKEN o.l.: da kunne den pushe selv, utenom push-vakten.
-    env: agentEnv(),
-  });
+  const res = opts.runner
+    ? await opts.runner.exec({
+        purpose: 'agent',
+        argv: [opts.runner.agentBin('claude', config.claudeBin), ...argv.slice(1)],
+        cwd: opts.cwd,
+        timeoutMs,
+      })
+    : await runCommand(argv, {
+        cwd: opts.cwd,
+        repoRoot: opts.repoRoot,
+        timeoutMs,
+        skipAllowlist: true,
+        // Allowlist-miljø: ingen GITHUB_TOKEN, sky- eller databasenøkler (se sandbox/env.ts).
+        env: agentEnv(),
+      });
 
   let parsed: ClaudeResultJson | null = null;
   try {

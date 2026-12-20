@@ -49,37 +49,61 @@ export interface CommandContext {
   cwd: string;
   /** Repoets rot — mutasjons-git-kommandoer nektes her, kun i worktrees. */
   repoRoot: string;
-  /** Sett true for rene lese-git-kommandoer som får kjøre i repoRoot. */
+  /**
+   * Kallet påstår at det bare leser. I repo-roten må subkommandoen da faktisk være en
+   * ren lesekommando (se isReadOnlyGitInvocation); ellers nektes den.
+   */
   readOnly?: boolean;
+  /**
+   * Orkestratorens egne mutasjoner i repo-roten: `worktree add/remove/prune`, `branch -D`
+   * og `fetch` til en ref orkestratoren eier. Må settes eksplisitt; testkommandoer fra en
+   * kontrakt får det aldri.
+   */
+  internalMutation?: boolean;
   /** Push-regler for denne kommandoen. Utelatt = standardpolicy (se PushPolicy). */
   pushPolicy?: PushPolicy;
 }
 
+/** Subkommandoer som bare leser, uansett argumenter. */
 const READ_ONLY_GIT_SUBCOMMANDS = new Set([
   'status',
   'log',
   'diff',
   'show',
   'rev-parse',
-  'branch',
-  'worktree',
-  'remote',
-  'fetch',
+  'rev-list',
+  'diff-tree',
+  'merge-base',
+  'cat-file',
+  'for-each-ref',
   'ls-files',
   'ls-remote',
+  'version',
 ]);
 
+/** Mutasjoner orkestratoren selv gjør i repo-roten, bare med `internalMutation`. */
+const INTERNAL_MUTATION_GIT_SUBCOMMANDS = new Set(['worktree', 'branch', 'fetch']);
+
 /**
- * "Trygg-i-repoRoten"-sjekk. Formålet er å hindre at agenter muterer
- * SPORET INNHOLD i hovedarbeidskopien (checkout, commit, merge, reset osv.).
- * `branch` (inkl. -D) og `worktree` rører kun refs/mapper utenfor det
- * spore de arbeidstreet — trygt å kjøre fra repoRoot som orkestrator-
- * opprydding, derfor inkludert her selv om de teknisk sett muterer state.
+ * Ren lesekommando i repo-roten. `remote` og `symbolic-ref` leser bare i bestemte former:
+ * `remote`, `remote -v`, `remote get-url <navn>` og `symbolic-ref [--quiet] [--short] <ref>`.
+ * `remote set-url`, `fetch`, `branch -f` o.l. muterer og er ikke lesekommandoer (S5).
  */
-function isReadOnlyGitInvocation(args: string[]): boolean {
-  const sub = args[0];
+function isReadOnlyGitInvocation(args: readonly string[]): boolean {
+  const [sub, ...rest] = args;
   if (sub === undefined) return false;
-  return READ_ONLY_GIT_SUBCOMMANDS.has(sub);
+  if (READ_ONLY_GIT_SUBCOMMANDS.has(sub)) return true;
+  if (sub === 'remote') {
+    return rest.length === 0 || (rest.length === 1 && rest[0] === '-v') || rest[0] === 'get-url';
+  }
+  if (sub === 'symbolic-ref') {
+    const positional = rest.filter((a) => !a.startsWith('-'));
+    const flagsOk = rest
+      .filter((a) => a.startsWith('-'))
+      .every((a) => a === '--quiet' || a === '-q' || a === '--short');
+    return flagsOk && positional.length === 1;
+  }
+  return false;
 }
 
 export function assertCommandAllowed(argv: readonly string[], ctx: CommandContext): void {
@@ -95,6 +119,81 @@ export function assertCommandAllowed(argv: readonly string[], ctx: CommandContex
 
   if (bin === 'git') {
     assertGitCommandAllowed(args, ctx);
+    return;
+  }
+  assertNoInlineCode(bin, args);
+}
+
+/** Verdier for `--import`/`--require`/`--loader` som er kode, ikke en modul på disk. */
+const INLINE_MODULE_RE = /^(data:|https?:)/i;
+
+/**
+ * S4: tolkere og pakkekjørere kan ikke få kode inline eller hente pakker fra nett.
+ * Kommandoene kjører fortsatt kode fra repoet (scripts, tester); den hard grensen for det er
+ * sandkassen, ikke denne listen.
+ */
+function assertNoInlineCode(bin: string, args: readonly string[]): void {
+  const deny = (why: string): never => {
+    throw new CommandNotAllowedError(`${bin} ${why} er ikke tillatt (S4).`);
+  };
+
+  if (bin === 'node') {
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i] ?? '';
+      if (a === '--') break;
+      if (!a.startsWith('-')) break; // første ikke-flagg er skriptet; resten er dets argumenter
+      if (a === '-') deny('med skript fra stdin');
+      if (/^--(eval|print)(=|$)/.test(a) || /^-[A-Za-z]*[ep][A-Za-z]*$/.test(a)) {
+        deny(`${a} (inline kode)`);
+      }
+      const m = /^(--import|--require|-r|--loader|--experimental-loader)(?:=(.*))?$/.exec(a);
+      if (m) {
+        const value = m[2] ?? args[i + 1] ?? '';
+        if (INLINE_MODULE_RE.test(value)) deny(`${m[1]} ${value.slice(0, 40)} (inline modul)`);
+        if (m[2] === undefined) i += 1;
+      }
+    }
+    return;
+  }
+
+  if (bin === 'python3') {
+    for (const a of args) {
+      if (!a.startsWith('-')) break;
+      if (a === '-') deny('med skript fra stdin');
+      if (/^-[A-Za-z]*c[A-Za-z]*$/.test(a)) deny(`${a} (inline kode)`);
+      if (a === '-m') break; // modulnavnet og argumentene tilhører modulen
+    }
+    return;
+  }
+
+  // npx / npm exec / npm x laster ned og kjører pakker som ikke er installert, også uten -y
+  // når stdin ikke er en terminal. Bare lokalt installerte binærer: krever --no.
+  const execArgs =
+    bin === 'npx'
+      ? args
+      : bin === 'npm' && (args[0] === 'exec' || args[0] === 'x')
+        ? args.slice(1)
+        : null;
+  if (execArgs !== null) {
+    let noInstall = false;
+    for (const a of execArgs) {
+      if (a === '--') break;
+      if (!a.startsWith('-')) break;
+      if (a === '--no' || a === '--no-install' || a === '--yes=false') noInstall = true;
+      if (/^(-y|--yes(=true)?|-p|--package(=.*)?|-c|--call(=.*)?)$/.test(a)) {
+        deny(`${a} (henter eller kjører vilkårlig pakke/kode)`);
+      }
+    }
+    if (!noInstall) {
+      deny(
+        'uten --no: kan laste ned og kjøre en pakke fra registeret. Bruk "npx --no <bin>" eller "pnpm exec <bin>"'
+      );
+    }
+    return;
+  }
+
+  if (bin === 'pnpm' && (args[0] === 'dlx' || args[0] === 'create')) {
+    deny(`${args[0]} (henter og kjører en pakke fra registeret)`);
   }
 }
 
@@ -167,15 +266,15 @@ function assertGitCommandAllowed(rawArgs: readonly string[], ctx: CommandContext
     );
   }
 
-  const readOnly = isReadOnlyGitInvocation([...args]);
   const isNormalizedPath = (p: string): string => p.replace(/\/+$/, '');
   const inRepoRoot = isNormalizedPath(ctx.cwd) === isNormalizedPath(ctx.repoRoot);
+  if (!inRepoRoot) return;
 
-  if (inRepoRoot && !readOnly && !ctx.readOnly) {
-    throw new CommandNotAllowedError(
-      `git ${sub} nektet i repo-roten (${ctx.repoRoot}). Muterende git-kommandoer skal kjøre i en isolert worktree, ikke i hovedarbeidskopien.`
-    );
-  }
+  if (isReadOnlyGitInvocation(args)) return;
+  if (ctx.internalMutation === true && INTERNAL_MUTATION_GIT_SUBCOMMANDS.has(sub)) return;
+  throw new CommandNotAllowedError(
+    `git ${sub} nektet i repo-roten (${ctx.repoRoot}). Bare rene lesekommandoer kjører her; muterende git-kommandoer skal kjøre i en isolert worktree.`
+  );
 }
 
 const PUSH_FLAGS_ALLOWED = new Set([
