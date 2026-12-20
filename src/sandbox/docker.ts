@@ -514,7 +514,7 @@ export class DockerSandbox implements Runner {
     }
 
     const mounts: ContainerMount[] = [
-      { source: req.cwd, target: req.cwd, readOnly: false },
+      { source: req.cwd, target: req.cwd, readOnly: req.readOnly === true },
       { source: this.commonDir, target: this.commonDir, readOnly: true },
       {
         source: resolve(this.scratch, 'gitconfig'),
@@ -551,6 +551,7 @@ export class DockerSandbox implements Runner {
         skipAllowlist: true,
         env: dockerCliEnv(passEnv),
         ...(req.input !== undefined ? { input: req.input } : {}),
+        ...(req.signal !== undefined ? { signal: req.signal } : {}),
       });
     } finally {
       // Ved timeout eller avbrudd dør docker-CLI-en, men containeren kan leve videre.

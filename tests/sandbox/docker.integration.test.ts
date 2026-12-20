@@ -5,7 +5,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -326,6 +326,81 @@ describe.skipIf(!enabled)('Docker-sandbox mot ekte Docker (NOKTO_SANDBOX_DOCKER=
       .filter((l) => l !== '');
     expect(left).toHaveLength(1); // bare proxyen
   }, 60_000);
+
+  it('readOnly: planlegger og gjennomgang ser worktreet, men kan ikke skrive i det', async () => {
+    const target = resolve(wt, 'fra-leserolle.txt');
+    const res = await sandbox.exec({
+      purpose: 'agent',
+      argv: [
+        'node',
+        '-e',
+        `const fs=require('fs');console.log(fs.readFileSync('probe-env.cjs','utf8').length>0);` +
+          `try{fs.writeFileSync(${JSON.stringify(target)},'x');console.log('skrev')}catch(e){console.log(e.code)}`,
+      ],
+      cwd: wt,
+      timeoutMs: 60_000,
+      readOnly: true,
+    });
+    expect(res.exitCode, res.stderr).toBe(0);
+    expect(res.stdout.trim().split('\n')).toEqual(['true', 'EROFS']);
+    expect(existsSync(target)).toBe(false);
+
+    // Planleggeren kjører med repo-roten som arbeidskatalog, også skrivebeskyttet.
+    const atRoot = await sandbox.exec({
+      purpose: 'agent',
+      argv: [
+        'node',
+        '-e',
+        `const fs=require('fs');console.log(fs.existsSync('.git'));` +
+          `try{fs.writeFileSync('fra-planlegger.txt','x');console.log('skrev')}catch(e){console.log(e.code)}`,
+      ],
+      cwd: repo,
+      timeoutMs: 60_000,
+      readOnly: true,
+    });
+    expect(atRoot.exitCode, atRoot.stderr).toBe(0);
+    expect(atRoot.stdout.trim().split('\n')).toEqual(['true', 'EROFS']);
+    expect(existsSync(resolve(repo, 'fra-planlegger.txt'))).toBe(false);
+  }, 60_000);
+
+  it('input går til agenten på stdin, også over grensen for ett argument (128 KiB)', async () => {
+    const input = 'p'.repeat(300_000);
+    const res = await sandbox.exec({
+      purpose: 'agent',
+      argv: [
+        'node',
+        '-e',
+        `let n=0;process.stdin.on('data',d=>n+=d.length).on('end',()=>console.log(n))`,
+      ],
+      cwd: wt,
+      timeoutMs: 60_000,
+      readOnly: true,
+      input,
+    });
+    expect(res.exitCode, res.stderr).toBe(0);
+    expect(res.stdout.trim()).toBe(String(input.length));
+  }, 60_000);
+
+  it('avbrudd (kansellering) stopper kallet og fjerner containeren', async () => {
+    const ac = new AbortController();
+    const started = Date.now();
+    const pending = sandbox.exec({
+      purpose: 'agent',
+      argv: ['node', '-e', 'setTimeout(() => {}, 120000)'],
+      cwd: wt,
+      timeoutMs: 120_000,
+      signal: ac.signal,
+    });
+    setTimeout(() => ac.abort(), 1500);
+    const res = await pending;
+    expect(res.aborted).toBe(true);
+    expect(res.ok).toBe(false);
+    expect(Date.now() - started).toBeLessThan(60_000);
+    const left = dockerOut('ps', '-aq', '--filter', `label=nokto.task=${task}`)
+      .split('\n')
+      .filter((l) => l !== '');
+    expect(left).toHaveLength(1); // bare proxyen
+  }, 90_000);
 
   it('close fjerner proxy og begge nettverkene, også med fremmede endepunkter koblet til', async () => {
     // Målcontaineren står fortsatt koblet til egress-nettet.

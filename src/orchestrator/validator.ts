@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { runClaude } from '../providers/claude.js';
+import { callStructured, type CallContext } from './modelCall.js';
+import { PLANNER_PROVIDER } from './planner.js';
+import { PLAN_VALIDATION_JSON_SCHEMA, planValidationSchema } from './schemas.js';
 import { checkPathAgainstScope } from '../security/scope.js';
 import { scanForSecrets } from '../security/secretScan.js';
-import type { OrchestratorConfig } from '../config.js';
 import type { TaskContract, TaskPlan } from '../types.js';
 
 export interface PlanValidation {
@@ -23,7 +24,7 @@ function profileFiles(): string[] {
     .filter(Boolean);
 }
 
-function staticValidate(contract: TaskContract, plan: TaskPlan): PlanValidation {
+export function staticValidate(contract: TaskContract, plan: TaskPlan): PlanValidation {
   const reasons: string[] = [];
 
   // Samme path-policy som håndheves mot den faktiske diffen (src/security/scope.ts).
@@ -59,14 +60,14 @@ function readProfiles(repoRoot: string): string {
 }
 
 /**
- * Validerer planen mot konfigurerte kvalitetsprofiler og sikkerhetsregler —
- * steg 2 i arbeidsflyten. Statisk sjekk (scope/hardblokkerte stier/
- * hemmeligheter) kjøres alltid. LLM-sjekk mot profilfilene (se
- * AGENT_PROFILE_FILES) kjøres i tillegg når Claude er tilgjengelig, og kan
- * avvise en plan selv om de statiske sjekkene passerer.
+ * Validerer planen, steg 2. Statisk sjekk (scope, hard-blokkerte stier, hemmeligheter)
+ * kjøres alltid. Med profilfiler (AGENT_PROFILE_FILES) vurderer planleggeren i tillegg
+ * planen mot dem, i runneren med repo-roten skrivebeskyttet. Svaret valideres med zod.
+ * Et kall som feiler, kaster (ProviderCallError, ProviderUnavailableError): planen
+ * godkjennes aldri uten svar.
  */
 export async function validatePlan(
-  config: OrchestratorConfig,
+  ctx: CallContext,
   contract: TaskContract,
   plan: TaskPlan
 ): Promise<PlanValidation> {
@@ -75,7 +76,7 @@ export async function validatePlan(
     return staticResult;
   }
 
-  const profiles = readProfiles(config.repoRoot);
+  const profiles = readProfiles(ctx.config.repoRoot);
   if (!profiles) {
     return {
       approved: true,
@@ -85,7 +86,7 @@ export async function validatePlan(
 
   const prompt = [
     'Du validerer en implementeringsplan mot dette repoets kodekontrakt og sikkerhetsregler.',
-    'Svar KUN med JSON: {"approved": boolean, "reasons": ["..."]}.',
+    'Svar med JSON etter skjemaet: approved (boolean) og reasons (liste med begrunnelser).',
     'Avvis planen (approved: false) hvis den bryter en eksplisitt regel i profilene under,',
     'eller hvis den er tydelig ufullstendig for målet den skal oppnå.',
     '',
@@ -95,30 +96,16 @@ export async function validatePlan(
     profiles.slice(0, 20_000),
   ].join('\n');
 
-  const outcome = await runClaude(prompt, config, {
-    cwd: config.repoRoot,
-    repoRoot: config.repoRoot,
-    permissionMode: 'plan',
-  });
-
-  if (!outcome.ok) {
-    return {
-      approved: false,
-      reasons: [`Kunne ikke kjøre LLM-validering: ${outcome.stderrTail || 'ukjent feil'}`],
-    };
-  }
-
-  const jsonMatch = /\{[\s\S]*\}/.exec(outcome.resultText);
-  if (!jsonMatch) {
-    return { approved: false, reasons: ['LLM-validering returnerte ikke gyldig JSON.'] };
-  }
-  try {
-    const parsed = JSON.parse(jsonMatch[0]) as Partial<PlanValidation>;
-    if (typeof parsed.approved !== 'boolean' || !Array.isArray(parsed.reasons)) {
-      return { approved: false, reasons: ['LLM-validering returnerte uventet form.'] };
-    }
-    return { approved: parsed.approved, reasons: parsed.reasons as string[] };
-  } catch {
-    return { approved: false, reasons: ['Kunne ikke parse LLM-valideringsrespons.'] };
-  }
+  const { value } = await callStructured(
+    ctx,
+    PLANNER_PROVIDER,
+    {
+      role: 'validate',
+      prompt,
+      cwd: ctx.config.repoRoot,
+      jsonSchema: PLAN_VALIDATION_JSON_SCHEMA,
+    },
+    planValidationSchema
+  );
+  return value;
 }

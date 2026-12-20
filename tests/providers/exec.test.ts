@@ -143,3 +143,45 @@ describe.runIf(posix)('runCommand prosesskontroll (ekte prosesser)', () => {
     }
   );
 });
+
+describe.runIf(posix)('runCommand avbrudd via signal (kansellering, frist)', () => {
+  it('et avbrutt signal stopper prosessgruppen og gir aborted', async () => {
+    const controller = new AbortController();
+    const pending = runCommand(
+      ['node', '-e', 'console.log(process.pid);setInterval(()=>{},1000)'],
+      { ...fast, signal: controller.signal }
+    );
+    await new Promise((r) => setTimeout(r, 300));
+    controller.abort();
+    const res = await pending;
+    expect(res.ok).toBe(false);
+    expect(res.aborted).toBe(true);
+    expect(res.timedOut).toBe(false);
+    const pid = Number(res.stdout.trim());
+    expect(await waitUntilDead(pid)).toBe(true);
+  });
+
+  it('et signal som allerede er avbrutt, starter ingen prosess', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const res = await runCommand(['node', '-e', 'require("fs").writeFileSync("/dev/stderr","x")'], {
+      ...fast,
+      signal: controller.signal,
+    });
+    expect(res.aborted).toBe(true);
+    expect(res.durationMs).toBe(0);
+  });
+
+  it('input sendes på stdin', async () => {
+    const res = await runCommand(
+      [
+        'node',
+        '-e',
+        'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>process.stdout.write(String(d.length)))',
+      ],
+      { ...fast, input: 'x'.repeat(500_000) }
+    );
+    expect(res.ok).toBe(true);
+    expect(res.stdout).toBe('500000');
+  });
+});

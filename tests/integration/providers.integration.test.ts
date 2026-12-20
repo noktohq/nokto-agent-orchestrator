@@ -2,7 +2,11 @@ import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { runDoctor } from '../../src/providers/detect.js';
-import { runClaude } from '../../src/providers/claude.js';
+import { ClaudeProvider } from '../../src/providers/claude.js';
+import {
+  planValidationSchema,
+  PLAN_VALIDATION_JSON_SCHEMA,
+} from '../../src/orchestrator/schemas.js';
 import type { OrchestratorConfig } from '../../src/config.js';
 
 /**
@@ -66,14 +70,17 @@ describe('runDoctor (ekte probe, ingen mocking)', () => {
 describe.skipIf(process.env.RUN_LIVE_PROVIDER_TESTS !== '1')(
   'ekte claude -p-kall (opt-in, koster penger)',
   () => {
-    it('svarer med et gyldig JSON-resultat på et minimalt prompt', async () => {
-      const outcome = await runClaude('Svar med kun ordet: OK', testConfig(), {
+    it('svarer med strukturert output etter skjemaet, prompt på stdin', async () => {
+      const res = await new ClaudeProvider(testConfig()).run({
+        role: 'validate',
+        prompt: 'Svar med approved: true og reasons: ["ok"].',
         cwd: repoRoot,
-        repoRoot,
-        permissionMode: 'plan',
+        timeoutMs: 120_000,
+        jsonSchema: PLAN_VALIDATION_JSON_SCHEMA,
       });
-      expect(outcome.ok).toBe(true);
-      expect(outcome.resultText.length).toBeGreaterThan(0);
-    }, 120_000);
+      expect(res.ok, res.errorTail).toBe(true);
+      expect(planValidationSchema.safeParse(res.structured).success).toBe(true);
+      expect(res.costUsd).not.toBeNull();
+    }, 180_000);
   }
 );

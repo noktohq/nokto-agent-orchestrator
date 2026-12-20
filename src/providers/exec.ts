@@ -23,6 +23,11 @@ export interface RunOptions {
   killGraceMs?: number;
   /** Hvor lenge vi venter på at stdout/stderr lukkes etter at prosessen er borte. Standard CLOSE_GRACE_MS. */
   closeGraceMs?: number;
+  /**
+   * Avbryter kommandoen (kansellering, tidsfrist for oppgaven). Gruppen får SIGTERM og
+   * SIGKILL som ved timeout, og resultatet får `aborted: true`.
+   */
+  signal?: AbortSignal;
 }
 
 /** Tid fra SIGTERM til SIGKILL når en kommando går over tiden. */
@@ -116,6 +121,8 @@ class CaptureBuffer {
  *   eller testkommando har startet, blir ikke liggende igjen.
  * - Løftet løses alltid: senest `closeGraceMs` etter at hovedprosessen er borte, også når en
  *   prosess utenfor gruppen holder stdout/stderr åpne.
+ * - `signal` avbryter på samme måte som timeout. Et signal som allerede er avbrutt, starter
+ *   ingen prosess.
  */
 export async function runCommand(
   argv: readonly string[],
@@ -136,6 +143,17 @@ export async function runCommand(
   if (!bin) throw new Error('Tom kommando.');
 
   const start = Date.now();
+  if (opts.signal?.aborted) {
+    return {
+      ok: false,
+      exitCode: null,
+      stdout: '',
+      stderr: 'Avbrutt før start.',
+      durationMs: 0,
+      timedOut: false,
+      aborted: true,
+    };
+  }
 
   const killGraceMs = opts.killGraceMs ?? KILL_GRACE_MS;
   const closeGraceMs = opts.closeGraceMs ?? CLOSE_GRACE_MS;
@@ -156,6 +174,7 @@ export async function runCommand(
     const stdout = new CaptureBuffer();
     const stderr = new CaptureBuffer();
     let timedOut = false;
+    let aborted = false;
     let settled = false;
     let exited = false;
     let exitCode: number | null = null;
@@ -168,6 +187,7 @@ export async function runCommand(
       clearTimeout(killTimer);
       clearTimeout(escalateTimer);
       clearTimeout(closeTimer);
+      opts.signal?.removeEventListener('abort', onAbort);
       if (pid !== undefined) {
         // Gruppen ryddes ved 'exit'. Her bare dersom vi aldri så exit (f.eks. spawn-feil).
         if (!exited) signalGroup(pid, 'SIGKILL');
@@ -176,19 +196,20 @@ export async function runCommand(
       child.stdout?.destroy();
       child.stderr?.destroy();
       resolvePromise({
-        ok: code === 0 && !timedOut,
+        ok: code === 0 && !timedOut && !aborted,
         exitCode: code,
         stdout: stdout.text(),
         stderr: extraStderr ? `${stderr.text()}\n${extraStderr}` : stderr.text(),
         durationMs: Date.now() - start,
         timedOut,
+        ...(aborted ? { aborted: true } : {}),
         stdoutTruncated: stdout.truncated,
         stderrTruncated: stderr.truncated,
       });
     };
 
-    const killTimer = setTimeout(() => {
-      timedOut = true;
+    const terminate = (): void => {
+      if (escalateTimer !== undefined || exited) return;
       signalGroup(pid, 'SIGTERM');
       escalateTimer = setTimeout(() => {
         if (exited) return; // 'exit' har allerede ryddet gruppen og satt sin egen frist.
@@ -197,7 +218,18 @@ export async function runCommand(
         // Siste skanse: løs løftet selv om prosessen aldri rapporterer exit/close.
         closeTimer = setTimeout(() => finish(exitCode), closeGraceMs);
       }, killGraceMs);
+    };
+
+    const killTimer = setTimeout(() => {
+      timedOut = true;
+      terminate();
     }, opts.timeoutMs);
+
+    function onAbort(): void {
+      aborted = true;
+      terminate();
+    }
+    opts.signal?.addEventListener('abort', onAbort, { once: true });
 
     child.stdout?.on('data', (chunk: Buffer) => stdout.push(chunk));
     child.stderr?.on('data', (chunk: Buffer) => stderr.push(chunk));

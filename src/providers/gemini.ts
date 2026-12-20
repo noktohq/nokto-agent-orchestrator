@@ -1,88 +1,103 @@
 import { GoogleGenAI } from '@google/genai';
 import { tail } from './exec.js';
+import {
+  emptyResponse,
+  type ModelProvider,
+  type ProviderRequest,
+  type ProviderResponse,
+} from './provider.js';
 import type { OrchestratorConfig } from '../config.js';
 
 /**
- * Gemini-provider — kaller Google Gemini-API-et direkte via den offisielle
- * Google GenAI SDK-en (@google/genai). Kallformen er hentet fra offisiell
- * SDK-dokumentasjon (googleapis/js-genai) og typene i den installerte pakken:
+ * Gemini-adapter. Kaller Gemini-API-et direkte via den offisielle SDK-en (@google/genai):
  *
  *   ai.models.generateContent({ model, contents, config: { abortSignal,
- *     responseMimeType } }) → response.text
+ *     responseMimeType: 'application/json', responseJsonSchema } })
  *
- * I motsetning til claude/codex finnes det ingen CLI med verktøytilgang her:
- * Gemini mottar KUN prompt-teksten og kan strukturelt sett aldri lese eller
- * endre filer. Provideren brukes derfor utelukkende til leseroller
- * (kodegjennomgang og sekundær kontroll) — ALDRI som implementerende agent.
+ * Det finnes ingen CLI med verktøytilgang her: Gemini får bare prompt-teksten og kan aldri
+ * lese eller endre filer. Leverandøren brukes derfor bare til leseroller, aldri som
+ * implementerer (`canWrite` er false), og kallet går fra verten, ikke fra sandboxen.
  *
- * API-nøkkelen leses fra GEMINI_API_KEY (se config.ts) og sendes kun til
- * SDK-en — aldri i argv, aldri til logg. Feilmeldinger renses for nøkkelen
- * før de returneres. Gemini-API-et krever et eksplisitt modellnavn per kall;
- * det kommer fra GEMINI_MODEL med en dokumentert standardverdi.
+ * Nøkkelen leses fra GEMINI_API_KEY (config.ts), sendes bare til SDK-en og fjernes fra
+ * feilmeldinger. API-et krever et eksplisitt modellnavn: GEMINI_MODEL.
+ *
+ * Bruk: `usageMetadata.promptTokenCount` og `candidatesTokenCount`. API-et oppgir ikke
+ * kostnad, så `costUsd` er null.
  */
-export interface RunGeminiOptions {
-  /** Be API-et om ren JSON (responseMimeType application/json) — for roller med strengt JSON-svar. */
-  jsonOutput?: boolean;
-}
 
-export interface GeminiOutcome {
-  ok: boolean;
-  resultText: string;
-  stderrTail: string;
-  timedOut: boolean;
-}
-
-/** Fjerner API-nøkkelen fra en feilmelding før den returneres — nøkkelen skal aldri kunne lekke via logg. */
+/** Fjerner API-nøkkelen fra en feilmelding før den returneres. */
 function stripApiKey(text: string, apiKey: string): string {
   return text.split(apiKey).join('[GEMINI_API_KEY]');
 }
 
-export async function runGemini(
-  prompt: string,
-  config: OrchestratorConfig,
-  opts: RunGeminiOptions = {}
-): Promise<GeminiOutcome> {
-  if (!config.geminiApiKey) {
-    return {
-      ok: false,
-      resultText: '',
-      stderrTail: 'GEMINI_API_KEY er ikke satt — Gemini-provideren er utilgjengelig.',
-      timedOut: false,
-    };
-  }
+function countOrNull(n: unknown): number | null {
+  return typeof n === 'number' && Number.isFinite(n) ? n : null;
+}
 
-  const ai = new GoogleGenAI({ apiKey: config.geminiApiKey });
-  const controller = new AbortController();
-  const killTimer = setTimeout(() => controller.abort(), config.geminiTimeoutSec * 1000);
+export class GeminiProvider implements ModelProvider {
+  readonly name = 'gemini' as const;
+  readonly canWrite = false;
 
-  try {
-    const response = await ai.models.generateContent({
-      model: config.geminiModel,
-      contents: prompt,
-      config: {
-        abortSignal: controller.signal,
-        ...(opts.jsonOutput ? { responseMimeType: 'application/json' } : {}),
-      },
-    });
+  constructor(private readonly config: OrchestratorConfig) {}
 
-    const resultText = response.text ?? '';
-    // En tom respons er IKKE suksess — et resultat som ikke finnes kan vi ikke
-    // stole på. Later aldri som suksess i et slikt tilfelle.
-    return {
-      ok: resultText.trim() !== '',
-      resultText,
-      stderrTail: resultText.trim() === '' ? 'Gemini returnerte tom respons.' : '',
-      timedOut: false,
-    };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return {
-      ok: false,
-      resultText: '',
-      stderrTail: tail(stripApiKey(message, config.geminiApiKey)),
-      timedOut: controller.signal.aborted,
-    };
-  } finally {
-    clearTimeout(killTimer);
+  async run(req: ProviderRequest): Promise<ProviderResponse> {
+    const apiKey = this.config.geminiApiKey;
+    if (!apiKey) {
+      return emptyResponse('gemini', {
+        unavailable: true,
+        errorTail: 'GEMINI_API_KEY er ikke satt. Gemini er utilgjengelig.',
+      });
+    }
+    if (req.role === 'implement') {
+      throw new Error('Gemini kan ikke brukes som implementerer.');
+    }
+
+    const ai = new GoogleGenAI({ apiKey });
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, req.timeoutMs);
+    const onAbort = (): void => controller.abort();
+    if (req.signal?.aborted) controller.abort();
+    else req.signal?.addEventListener('abort', onAbort, { once: true });
+    const start = Date.now();
+
+    try {
+      const response = await ai.models.generateContent({
+        model: this.config.geminiModel,
+        contents: req.prompt,
+        config: {
+          abortSignal: controller.signal,
+          ...(req.jsonSchema !== undefined
+            ? { responseMimeType: 'application/json', responseJsonSchema: req.jsonSchema }
+            : {}),
+        },
+      });
+      const text = response.text ?? '';
+      const usage = response.usageMetadata;
+      return emptyResponse('gemini', {
+        // En tom respons er ikke suksess.
+        ok: text.trim() !== '',
+        text,
+        inputTokens: countOrNull(usage?.promptTokenCount),
+        outputTokens: countOrNull(usage?.candidatesTokenCount),
+        model: response.modelVersion ?? this.config.geminiModel,
+        durationMs: Date.now() - start,
+        errorTail: text.trim() === '' ? 'Gemini returnerte tom respons.' : '',
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return emptyResponse('gemini', {
+        durationMs: Date.now() - start,
+        timedOut,
+        aborted: !timedOut && req.signal?.aborted === true,
+        errorTail: tail(stripApiKey(msg, apiKey)),
+      });
+    } finally {
+      clearTimeout(timer);
+      req.signal?.removeEventListener('abort', onAbort);
+    }
   }
 }

@@ -2,6 +2,7 @@ import { runCommand } from '../providers/exec.js';
 import { GIT_SAFETY_ARGS, inspectionGitEnv } from '../security/gitIntegrity.js';
 import { ScopeInspectionError } from '../security/scope.js';
 import { scanForSecrets, secretPatternNames } from '../security/secretScan.js';
+import { GitleaksError, scanTextWithGitleaks, type GitleaksScan } from '../security/gitleaks.js';
 import { FAITHFUL_DIFF_FLAGS } from './reviewer.js';
 
 /**
@@ -12,7 +13,11 @@ import { FAITHFUL_DIFF_FLAGS } from './reviewer.js';
  * - `before_push`: samme skanning rett før push, mot commiten som faktisk pushes.
  * - `pr_text`: PR-tittel, -tekst og etiketter skannes før push og PR-opprettelse.
  *
- * Fail closed: git-feil, avkortet eller tom output gir ScopeInspectionError.
+ * Hver skanning har to lag: orkestratorens egne mønstre (secretScan.ts) og gitleaks
+ * (security/gitleaks.ts, styrt av AGENT_GITLEAKS). Treff i ett av dem stopper oppgaven.
+ *
+ * Fail closed: git-feil, avkortet eller tom output, og en gitleaks som feiler, gir
+ * ScopeInspectionError.
  */
 
 export type SecretScanStage = 'before_review' | 'before_push' | 'pr_text';
@@ -101,13 +106,37 @@ export function assertTextFreeOfSecrets(text: string, what: string, stage: Secre
   }
 }
 
-/** Skanner hver commit i base..head. Kaster SecretsDetectedError eller ScopeInspectionError. */
+export interface BranchSecretScanReport {
+  gitleaks: GitleaksScan['status'];
+}
+
+/**
+ * Skanner hver commit i base..head med begge lag. Kaster SecretsDetectedError eller
+ * ScopeInspectionError. Funn fra gitleaks rapporteres som `gitleaks:<regel-id>`.
+ */
 export async function assertBranchFreeOfSecrets(
   worktreePath: string,
   baseSha: string,
   headSha: string,
   stage: Exclude<SecretScanStage, 'pr_text'>
-): Promise<void> {
+): Promise<BranchSecretScanReport> {
+  const what = 'agentgrenens commits (patch, melding eller forfatter)';
   const text = await readBranchForSecretScan(worktreePath, baseSha, headSha);
-  assertTextFreeOfSecrets(text, 'agentgrenens commits (patch, melding eller forfatter)', stage);
+  assertTextFreeOfSecrets(text, what, stage);
+  let scan: GitleaksScan;
+  try {
+    scan = await scanTextWithGitleaks(text);
+  } catch (err) {
+    if (err instanceof GitleaksError) throw new ScopeInspectionError(err.message);
+    throw err;
+  }
+  if (scan.status === 'findings') {
+    const patterns = scan.ruleIds.map((id) => `gitleaks:${id}`);
+    throw new SecretsDetectedError(
+      `Mulig hemmelighet funnet ${stageLabel(stage)} i ${what} (${patterns.join(', ')}). Ingenting er sendt videre.`,
+      stage,
+      patterns
+    );
+  }
+  return { gitleaks: scan.status };
 }

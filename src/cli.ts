@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { randomBytes } from 'node:crypto';
+import { resolve } from 'node:path';
 import { Command } from 'commander';
 import { loadConfig, ConfigError } from './config.js';
 import { runDoctor } from './providers/detect.js';
@@ -7,11 +8,21 @@ import { planTask } from './orchestrator/planner.js';
 import { validatePlan } from './orchestrator/validator.js';
 import { reviewCode } from './orchestrator/reviewer.js';
 import { runVerify } from './orchestrator/verifier.js';
-import { runTask, resumeTask, cancelTask } from './orchestrator/pipeline.js';
+import {
+  runTask,
+  resumeTask,
+  cancelTask,
+  publishTask,
+  isResumable,
+} from './orchestrator/pipeline.js';
+import { ProviderCallError, ProviderUnavailableError } from './providers/provider.js';
+import type { CallContext } from './orchestrator/modelCall.js';
+import type { OrchestratorConfig } from './config.js';
 import { TaskStore, TaskStoreError } from './orchestrator/taskStore.js';
 import { BaseBranchProtectionError, checkBaseBranchProtection } from './security/baseProtection.js';
 import { loadTaskContract } from './orchestrator/contractIo.js';
-import { openRunner, SandboxUnavailableError } from './sandbox/runner.js';
+import { openRunner, SandboxUnavailableError, type Runner } from './sandbox/runner.js';
+import { inspectGitleaks } from './security/gitleaks.js';
 import { inspectSandbox } from './sandbox/docker.js';
 import type { TaskContract, TaskPlan } from './types.js';
 
@@ -34,7 +45,26 @@ function stubPlan(contract: TaskContract): TaskPlan {
 }
 
 const UNSAFE_HOST_HELP =
-  'kjør implementerer og verifisering direkte på verten UTEN sandbox: agenten kan lese alt brukeren kan lese og nå hele nettet (auditeres)';
+  'kjør agentene og verifisering direkte på verten UTEN sandbox: agenten kan lese alt brukeren kan lese og nå hele nettet (auditeres)';
+
+/**
+ * Runner for en frittstående kommando (plan, review, verify) med egen id, så en samtidig
+ * "run" av samme oppgave har sin egen sandbox.
+ */
+async function withRunner<T>(
+  config: OrchestratorConfig,
+  prefix: string,
+  unsafeHost: boolean | undefined,
+  fn: (runner: Runner, ctx: CallContext) => Promise<T>
+): Promise<T> {
+  const taskId = `${prefix}-${randomBytes(3).toString('hex')}`;
+  const runner = await openRunner(config, taskId, { unsafeHost: unsafeHost === true });
+  try {
+    return await fn(runner, { config, runner, taskId });
+  } finally {
+    await runner.close();
+  }
+}
 
 const program = new Command();
 program
@@ -47,7 +77,7 @@ program
 program
   .command('doctor')
   .description(
-    'Sjekker faktisk tilgjengelighet av claude/codex/gh-CLI, GEMINI_API_KEY, GITHUB_TOKEN og Docker-sandboxen'
+    'Sjekker faktisk tilgjengelighet av claude/codex/gh-CLI, GEMINI_API_KEY, GITHUB_TOKEN, Docker-sandboxen og gitleaks'
   )
   .option(
     '--base-branch <gren>',
@@ -57,9 +87,10 @@ program
     const config = loadConfig();
     const report = await runDoctor(config);
     const sandbox = await inspectSandbox();
+    const gitleaks = await inspectGitleaks();
     if (opts.baseBranch) {
       const baseBranchProtection = await checkBaseBranchProtection(config, opts.baseBranch);
-      printJson({ providers: report, sandbox, baseBranchProtection });
+      printJson({ providers: report, sandbox, gitleaks, baseBranchProtection });
       if (!baseBranchProtection.ok) {
         process.stderr.write(
           `Advarsel: basegrenen "${opts.baseBranch}" oppfyller ikke kravene: ${baseBranchProtection.problems.join(' ')}\n`
@@ -67,7 +98,10 @@ program
         process.exitCode = 1;
       }
     } else {
-      printJson({ providers: report, sandbox });
+      printJson({ providers: report, sandbox, gitleaks });
+    }
+    if (gitleaks.mode === 'required' && !gitleaks.available) {
+      process.stderr.write(`Advarsel: ${gitleaks.detail}\n`);
     }
     if (!sandbox.available) {
       process.stderr.write(`Advarsel: sandboxen er utilgjengelig — ${sandbox.detail}\n`);
@@ -87,12 +121,15 @@ program
   .command('plan')
   .description('Genererer og skriver ut en implementeringsplan uten å endre noe')
   .requiredOption('--task <fil>', 'sti til oppgavekontrakt (YAML/JSON)')
-  .action(async (opts: { task: string }) => {
+  .option('--unsafe-host', UNSAFE_HOST_HELP)
+  .action(async (opts: { task: string; unsafeHost?: boolean }) => {
     const config = loadConfig();
     const contract = loadTaskContract(opts.task);
-    const plan = await planTask(config, contract);
-    const validation = await validatePlan(config, contract, plan);
-    printJson({ plan, validation });
+    await withRunner(config, 'plan', opts.unsafeHost, async (_runner, ctx) => {
+      const plan = await planTask(ctx, contract);
+      const validation = await validatePlan(ctx, contract, plan);
+      printJson({ plan, validation });
+    });
   });
 
 program
@@ -124,11 +161,15 @@ program
     'Kjører plan/valider/worktree-oppsett uten å implementere, gjennomgå eller opprette PR'
   )
   .requiredOption('--task <fil>', 'sti til oppgavekontrakt (YAML/JSON)')
-  .action(async (opts: { task: string }) => {
+  .option('--unsafe-host', UNSAFE_HOST_HELP)
+  .action(async (opts: { task: string; unsafeHost?: boolean }) => {
     const config = loadConfig();
     const contract = loadTaskContract(opts.task);
     const store = new TaskStore(config.stateDir);
-    const state = await runTask({ config, store }, contract, { dryRun: true });
+    const state = await runTask({ config, store }, contract, {
+      dryRun: true,
+      unsafeHost: opts.unsafeHost === true,
+    });
     printJson(state);
     if (state.phase === 'failed') process.exitCode = 1;
   });
@@ -140,12 +181,15 @@ program
   )
   .requiredOption('--task <fil>', 'sti til oppgavekontrakt (YAML/JSON)')
   .requiredOption('--worktree <sti>', 'sti til arbeidskatalogen som skal gjennomgås')
-  .action(async (opts: { task: string; worktree: string }) => {
+  .option('--unsafe-host', UNSAFE_HOST_HELP)
+  .action(async (opts: { task: string; worktree: string; unsafeHost?: boolean }) => {
     const config = loadConfig();
     const contract = loadTaskContract(opts.task);
-    const result = await reviewCode(config, contract, stubPlan(contract), opts.worktree);
-    printJson(result);
-    if (!result.approved) process.exitCode = 1;
+    await withRunner(config, 'review', opts.unsafeHost, async (_runner, ctx) => {
+      const result = await reviewCode(ctx, contract, stubPlan(contract), resolve(opts.worktree));
+      printJson(result);
+      if (!result.approved) process.exitCode = 1;
+    });
   });
 
 program
@@ -157,17 +201,11 @@ program
   .action(async (opts: { task: string; worktree: string; unsafeHost?: boolean }) => {
     const config = loadConfig();
     const contract = loadTaskContract(opts.task);
-    // Egen id per kjøring: en samtidig "run" av samme oppgave har sin egen sandbox.
-    const runner = await openRunner(config, `verify-${randomBytes(3).toString('hex')}`, {
-      unsafeHost: opts.unsafeHost === true,
-    });
-    try {
-      const result = await runVerify(config, contract, opts.worktree, runner);
+    await withRunner(config, 'verify', opts.unsafeHost, async (runner) => {
+      const result = await runVerify(config, contract, resolve(opts.worktree), runner);
       printJson(result);
       if (!result.passed) process.exitCode = 1;
-    } finally {
-      await runner.close();
-    }
+    });
   });
 
 program
@@ -190,13 +228,18 @@ program
         attempts: s.attempts.length,
         updatedAt: s.updatedAt,
         prUrl: s.prUrl,
+        failure: s.failure ?? null,
+        resumable: s.phase === 'failed' ? isResumable(s) : null,
+        usage: s.usage ?? null,
       }))
     );
   });
 
 program
   .command('resume')
-  .description('Gjenopptar en tidligere avbrutt oppgave fra lagret status')
+  .description(
+    'Gjenopptar en avbrutt oppgave fra lagret steg, også en feilet oppgave med gjenopptakbar feiltype (leverandør, infrastruktur, tidsfrist)'
+  )
   .requiredOption('--task-id <id>', 'oppgave-id')
   .option(
     '--allow-unprotected-base',
@@ -219,7 +262,9 @@ program
 
 program
   .command('cancel')
-  .description('Kansellerer en pågående oppgave (sjekkes mellom hvert steg i kjøringen)')
+  .description(
+    'Kansellerer en oppgave. En kjøring som pågår, stopper steget som kjører (agentprosess eller container)'
+  )
   .requiredOption('--task-id <id>', 'oppgave-id')
   .action((opts: { taskId: string }) => {
     const config = loadConfig();
@@ -227,6 +272,27 @@ program
     if (!store.exists(opts.taskId)) fail(`Ingen lagret oppgave med id "${opts.taskId}".`);
     const state = cancelTask(store, opts.taskId);
     printJson(state);
+  });
+
+program
+  .command('publish')
+  .description(
+    'Oppretter PR for en fullført oppgave der PR-opprettelsen feilet (pr_creation_skipped). Samme vakter som ved run'
+  )
+  .requiredOption('--task-id <id>', 'oppgave-id')
+  .option(
+    '--allow-unprotected-base',
+    'kjør selv om basegrenen ikke krever PR med godkjenning og blokkerer force-push (auditeres)'
+  )
+  .action(async (opts: { taskId: string; allowUnprotectedBase?: boolean }) => {
+    const config = loadConfig();
+    const store = new TaskStore(config.stateDir);
+    if (!store.exists(opts.taskId)) fail(`Ingen lagret oppgave med id "${opts.taskId}".`);
+    const state = await publishTask({ config, store }, opts.taskId, {
+      allowUnprotectedBase: opts.allowUnprotectedBase === true,
+    });
+    printJson(state);
+    if (state.phase !== 'pr_created') process.exitCode = 1;
   });
 
 try {
@@ -237,7 +303,9 @@ try {
     err instanceof ConfigError ||
     err instanceof TaskStoreError ||
     err instanceof BaseBranchProtectionError ||
-    err instanceof SandboxUnavailableError
+    err instanceof SandboxUnavailableError ||
+    err instanceof ProviderUnavailableError ||
+    err instanceof ProviderCallError
   ) {
     fail(err.message);
   }

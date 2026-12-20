@@ -156,6 +156,20 @@ jobs:
       - name: Dependency audit (production dependencies — fails hard)
         run: pnpm audit --prod --audit-level=high
 
+      # The orchestrator's own gitleaks layer (src/security/gitleaks.ts), tested against a
+      # pinned gitleaks release verified by its published SHA-256.
+      - name: gitleaks layer against the real binary
+        env:
+          GITLEAKS_VERSION: 8.28.0
+          GITLEAKS_SHA256: a65b5253807a68ac0cafa4414031fd740aeb55f54fb7e55f386acb52e6a840eb
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/gitleaks.tgz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tgz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/gitleaks"
+          tar -xzf "$RUNNER_TEMP/gitleaks.tgz" -C "$RUNNER_TEMP/gitleaks" gitleaks
+          NOKTO_GITLEAKS_TEST_BIN="$RUNNER_TEMP/gitleaks/gitleaks" pnpm exec vitest run tests/security/gitleaks.test.ts
+
       - name: Secret scanning (gitleaks)
         uses: gitleaks/gitleaks-action@v2
         env:
