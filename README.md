@@ -11,23 +11,23 @@ The system is built and used in production by [Nokto](https://nokto.no). Missing
 ## Workflow
 
 1. **Planning**
-   Claude creates an implementation plan with read-only access and without modifying files.
+   Claude creates an implementation plan in the Docker sandbox, with the repository root mounted read-only, in plan mode and with only the `Read`, `Glob` and `Grep` tools. The answer must follow a JSON schema (`claude --json-schema`) and is validated with zod: a plan with wrong types or no steps is rejected.
 
 2. **Validation**
-   The plan is checked using static controls for allowed paths, hard-blocked areas, protected files, and secrets. It can also be evaluated by a language model against custom quality profiles through `AGENT_PROFILE_FILES`.
+   The plan is checked using static controls for allowed paths, hard-blocked areas, protected files, and secrets. It can also be evaluated by a language model against custom quality profiles through `AGENT_PROFILE_FILES`, in the sandbox like planning. A plan is never approved without a valid answer.
 
 3. **Isolation**
    A separate Git worktree is created from a new branch using the naming format `agent/<id>-<attempt>`. Agents never work directly in the main working copy.
 
 4. **Implementation**
-   Codex is the primary implementer. Claude is used when the Codex CLI is not installed; a Codex run that fails is not retried with Claude. Permitted implementation agents are controlled by `allowedImplementers` in the task contract.
-   The implementer runs in the Docker sandbox (see [Security](#security)): only the worktree is writable, HOME is empty, Git metadata is read-only without remotes or credentials, and all network traffic goes through an egress proxy with a host allowlist. The agent does not commit. The orchestrator checks that the Git configuration is unchanged and then commits every change in the worktree with a fixed identity (`AGENT_COMMIT_NAME`/`AGENT_COMMIT_EMAIL`, default `nokto-agent`). `--unsafe-host` runs the implementer on the host without isolation and is audited.
+   The first provider in `allowedImplementers` (default `codex`) that is installed in the sandbox image is used. A provider that cannot be started is skipped and recorded as `implementer_unavailable`; a run that fails is a failed attempt and is not retried with another provider. The prompt goes to the CLI on stdin, never as an argument.
+   The implementer runs in the Docker sandbox (see [Security](#security)): only the worktree is writable, HOME is empty, Git metadata is read-only without remotes or credentials, and all network traffic goes through an egress proxy with a host allowlist. The agent does not commit. The orchestrator checks that the Git configuration is unchanged and then commits every change in the worktree with a fixed identity (`AGENT_COMMIT_NAME`/`AGENT_COMMIT_EMAIL`, default `nokto-agent`). `--unsafe-host` runs the agents on the host without isolation and is audited.
 
 5. **Code review**
-   The diff is reviewed independently by the first available provider in the task's `reviewers` list — Claude by default, with Gemini (through the Google GenAI SDK) as fallback when the Claude CLI is unavailable. The reviewer receives the exact base-to-head diff that passed the scope guard and the secret scan, not the implementer's own summary. Review fails closed: output that cannot be parsed or has the wrong shape, an unknown severity, a `blocker` or `major` finding, or a failed diff read rejects the change. An empty diff or a diff over 100,000 characters is rejected, never truncated.
+   The diff is reviewed independently by the first available provider in the task's `reviewers` list — Claude by default, with Gemini (through the Google GenAI SDK) as fallback when the Claude CLI is unavailable. Claude and Codex review in the sandbox with the worktree mounted read-only; Gemini only receives the diff text. The reviewer receives the exact base-to-head diff that passed the scope guard and the secret scan, not the implementer's own summary. The answer must follow a JSON schema and is validated with zod. Review fails closed: a `blocker` or `major` finding, an unknown severity (treated as `blocker`), or a failed diff read rejects the change. An empty diff or a diff over 100,000 characters is rejected, never truncated. A failed call or an answer with the wrong shape never approves: the step is retried (`AGENT_STEP_RETRIES`, default 1), and then the task stops as `provider_error` and can be resumed.
 
 6. **Secondary review**
-   An additional review is performed when Claude implemented the change, or when the primary review identified material findings. The provider is the first available in `secondaryReviewers` — Codex in a read-only sandbox by default, with Gemini as fallback when the Codex CLI is not installed. At least one review must come from a provider other than the implementer. If none does, the task fails before verification and nothing is pushed (`constraints.requireIndependentReview`, default `true`). Setting it to `false` lets the task continue and records `independent_review_waived` in the audit log.
+   An additional review is performed when the implementer is also in the `reviewers` list (it may have reviewed its own change), or when the primary review found a `major` finding. The provider is the first available in `secondaryReviewers` — Codex in a read-only sandbox by default, with Gemini as fallback when the Codex CLI is not installed. At least one review must come from a provider other than the implementer. If none does, the task fails before verification and nothing is pushed (`constraints.requireIndependentReview`, default `true`). Setting it to `false` lets the task continue and records `independent_review_waived` in the audit log.
 
 7. **Verification**
    The commands in `testRequirements.commands` are executed in the worktree through an explicit command allowlist, in the same sandbox as the implementer. With `--unsafe-host` they run on the host with an allowlisted environment and an empty HOME.
@@ -41,39 +41,61 @@ The system is built and used in production by [Nokto](https://nokto.no). Missing
 10. **Pull request**
     Every commit (patch, message and author) is scanned for secrets again, and so are the pull-request title, body and labels. Only then is the branch pushed and opened as a pull request with a complete report containing the implementation plan, review findings, and verification results. The change must be merged by a human.
 
-State is stored atomically after each step and validated against a schema when it is loaded. `resume` reuses an approved plan and starts a new implementation attempt. It does not continue from the exact step where the run stopped, and the worktree of the interrupted attempt is not removed automatically (see [RUNBOOK.md](RUNBOOK.md)).
+State is stored atomically after each step and validated against a schema when it is loaded. `resume` continues from the stored step. An approved plan is reused. An attempt with an orchestrator commit continues after its last completed step (`committed`, `reviewed`, `verified`), in its existing worktree or in a new worktree attached to its branch. The worktree and branch must still point at that commit; otherwise the task stops. The scope guard and the secret scan always run again. An attempt without a commit is cleaned up (worktree and branch) and does not count against `maxRetries`. A failed task can be resumed when its failure kind is resumable (see [Failure kinds](#failure-kinds)).
+
+`constraints.timeoutMinutes` is the deadline for each run, from start or resume to pull request, and `constraints.maxCostUsd` is the budget for the task's reported model cost. `cancel`, the deadline and the budget stop the running step: the agent process group or the container is stopped.
 
 Each task id holds an exclusive lock while it runs, so the CLI and the MCP server never run the same task at the same time. A new `run` for a task id that already has stored state is rejected; use `resume`.
 
 Before a real run, the base branch must require a pull request with at least one approval and must block force-push. The check reads GitHub rulesets and classic branch protection and fails closed when the protection cannot be read.
 
-All events are stored in an append-only JSONL audit log. Secrets are redacted before they are written to the log.
+All events are stored in an append-only JSONL audit log. Secrets are redacted before they are written to the log. Every model call is recorded as `provider_call` with role, provider, model, duration, tokens and cost when the provider reports them.
+
+### Failure kinds
+
+A stopped task stores `failure: { kind, reason, at }`. `status` shows it with `resumable`.
+
+| Kind                   | Cause                                                                         | Resumable | Counts against `maxRetries` |
+| ---------------------- | ----------------------------------------------------------------------------- | --------- | --------------------------- |
+| `impl_failed`          | The implementer finished without success                                      | No        | Yes                         |
+| `review_rejected`      | Review or secondary review rejected the change                                | No        | Yes                         |
+| `verify_failed`        | A verification command failed                                                 | No        | Yes                         |
+| `provider_unavailable` | No permitted provider can be started                                          | Yes       | No                          |
+| `provider_error`       | A provider call failed or returned output with the wrong shape, after retries | Yes       | No                          |
+| `infra`                | Worktree, Git or other infrastructure failed                                  | Yes       | No                          |
+| `deadline_exceeded`    | `timeoutMinutes` passed                                                       | Yes       | No                          |
+| `budget_exceeded`      | `maxCostUsd` reached                                                          | No        | No                          |
+| `cancelled`            | `cancel`                                                                      | No        | No                          |
+| `policy_violation`     | Scope guard, secret gate, Git integrity, moved branch, no independent review  | No        | No                          |
+| `plan_rejected`        | Plan validation rejected the plan                                             | No        | No                          |
+
+The first three are attempt failures: the next attempt gets the reason as feedback, and the task fails with the last one when `maxRetries` is used up. An attempt stopped by a resumable failure keeps its branch when it has a commit and continues from the stored step on `resume`; without a commit it is marked `interrupted` and does not count.
 
 ## Security
 
 See [SECURITY.md](SECURITY.md) for the reporting channel and known
 limitations, and for how the scope and push guards work.
 
-| Control                                                | Protection                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Argument-based process execution without `shell: true` | Prevents command injection structurally, without relying on text sanitization                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| Binary allowlist                                       | Restricts the binaries the orchestrator itself runs (verification commands and Git). It does not restrict the agents, which run with their own tool permissions. Inline code is blocked (`node -e`/`-p`, `python3 -c`, scripts from stdin, `npx` without `--no`, `pnpm dlx`). Scripts in the worktree still run: isolation comes from the sandbox                                                                                                                                                                                                                                                                                                                                      |
-| Git subcommand rules                                   | Blocks destructive or high-risk Git operations. In the repository root only read-only subcommands run; the orchestrator's own `worktree`, `branch` and `fetch` calls are marked explicitly                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| Force-push blocking                                    | Rejects `--force` and `--force-with-lease`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| Main branch protection                                 | Pushes only reach explicit branches under the agent prefix; `main`, `master`, `baseBranch` and `origin/HEAD` are blocked                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| Base-branch preflight                                  | `run` and `resume` stop unless the base branch requires a pull request with at least one approval and blocks force-push. A missing token or unreadable protection fails closed. `--allow-unprotected-base` overrides and is recorded in the audit log                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| Scope guard on the actual diff                         | Changed, deleted, renamed and untracked files, and every commit on its own, are checked before review and before push against the hard block, `allowedPaths`/`disallowedPaths`, protected files and `immutablePaths`                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| Worktree requirement                                   | Rejects mutating Git operations outside an isolated worktree                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| Sandbox (Docker)                                       | Implementer and verification run in one container per call: read-only root filesystem, empty tmpfs HOME, `--cap-drop ALL`, `no-new-privileges`, PID limit, the user's uid:gid. Only the worktree is writable; Git metadata is read-only with a sanitized config (no remotes, credentials, filters or includes). The container sits on an internal network whose only exit is an egress proxy that allows exact hosts: `api.anthropic.com`, `api.openai.com`, `registry.npmjs.org` and `AGENT_SANDBOX_ALLOW_HOSTS`. The agent gets only the provider keys; verification gets none. Missing Docker or image fails closed. `--unsafe-host` overrides and is audited as `sandbox_disabled` |
-| Orchestrator commit                                    | The agent does not commit. The orchestrator commits the worktree with hooks off, no signing, no global config and a fixed identity, after checking that the Git configuration is unchanged. Scope guard, secret scan, review and push see the same commit                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| Secret scanning                                        | Scans the plan, every commit before review and again before push (patch, message, author), and the pull-request text. A hit fails the task and keeps the branch locally in quarantine. Detects the 11 formats in `tests/security/secretScan.test.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| Audit-log redaction                                    | Removes secrets before events are stored                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| Codex sandbox hard block                               | Rejects the Codex `danger-full-access` configuration during loading, regardless of environment variables                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| Runtime environment verification                       | `doctor` checks the actual binaries and never assumes that a provider or dependency is available. It also reports whether the installed `claude` and `codex` versions are the contract-tested ones, and whether Docker, the sandbox image and the CLIs inside it are available                                                                                                                                                                                                                                                                                                                                                                                                         |
-| Process control                                        | Claude, Codex and verification commands run in their own process group. A timeout sends SIGTERM to the group, then SIGKILL after 5 seconds, so child processes do not survive. In the sandbox the container is removed after every call, also on timeout                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| Task state integrity                                   | Task ids are validated before they become file paths, stored state is schema-validated, one lock per task, and dry-run writes to a separate namespace                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Control                                                | Protection                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Argument-based process execution without `shell: true` | Prevents command injection structurally, without relying on text sanitization                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Binary allowlist                                       | Restricts the binaries the orchestrator itself runs (verification commands and Git). It does not restrict the agents, which run with their own tool permissions. Inline code is blocked (`node -e`/`-p`, `python3 -c`, scripts from stdin, `npx` without `--no`, `pnpm dlx`). Scripts in the worktree still run: isolation comes from the sandbox                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Git subcommand rules                                   | Blocks destructive or high-risk Git operations. In the repository root only read-only subcommands run; the orchestrator's own `worktree`, `branch` and `fetch` calls are marked explicitly                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Force-push blocking                                    | Rejects `--force` and `--force-with-lease`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Main branch protection                                 | Pushes only reach explicit branches under the agent prefix; `main`, `master`, `baseBranch` and `origin/HEAD` are blocked                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Base-branch preflight                                  | `run` and `resume` stop unless the base branch requires a pull request with at least one approval and blocks force-push. A missing token or unreadable protection fails closed. `--allow-unprotected-base` overrides and is recorded in the audit log                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Scope guard on the actual diff                         | Changed, deleted, renamed and untracked files, and every commit on its own, are checked before review and before push against the hard block, `allowedPaths`/`disallowedPaths`, protected files and `immutablePaths`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Worktree requirement                                   | Rejects mutating Git operations outside an isolated worktree                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| Sandbox (Docker)                                       | All agent roles (planning, validation, implementation, review, secondary review) and verification run in one container per call. Planning and review mount their working directory read-only: read-only root filesystem, empty tmpfs HOME, `--cap-drop ALL`, `no-new-privileges`, PID limit, the user's uid:gid. Only the worktree is writable; Git metadata is read-only with a sanitized config (no remotes, credentials, filters or includes). The container sits on an internal network whose only exit is an egress proxy that allows exact hosts: `api.anthropic.com`, `api.openai.com`, `registry.npmjs.org` and `AGENT_SANDBOX_ALLOW_HOSTS`. The agent gets only the provider keys; verification gets none. Missing Docker or image fails closed. `--unsafe-host` overrides and is audited as `sandbox_disabled` |
+| Orchestrator commit                                    | The agent does not commit. The orchestrator commits the worktree with hooks off, no signing, no global config and a fixed identity, after checking that the Git configuration is unchanged. Scope guard, secret scan, review and push see the same commit                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Secret scanning                                        | Scans the plan, every commit before review and again before push (patch, message, author), and the pull-request text. A hit fails the task and keeps the branch locally in quarantine. Two layers on the commits: the orchestrator's own patterns (the 11 formats in `tests/security/secretScan.test.ts`) and gitleaks with its default rules, the repository's own gitleaks configuration ignored, and `gitleaks:allow` comments ignored (`AGENT_GITLEAKS`)                                                                                                                                                                                                                                                                                                                                                             |
+| Audit-log redaction                                    | Removes secrets before events are stored                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Codex sandbox hard block                               | Rejects the Codex `danger-full-access` configuration during loading, regardless of environment variables                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Runtime environment verification                       | `doctor` checks the actual binaries and never assumes that a provider or dependency is available. It also reports whether the installed `claude` and `codex` versions are the contract-tested ones, and whether Docker, the sandbox image and the CLIs inside it are available                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| Process control                                        | Claude, Codex and verification commands run in their own process group. A timeout, `cancel` or the task deadline sends SIGTERM to the group, then SIGKILL after 5 seconds, so child processes do not survive. In the sandbox the container is removed after every call, also on timeout and cancellation                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Task state integrity                                   | Task ids are validated before they become file paths, stored state is schema-validated, one lock per task, and dry-run writes to a separate namespace                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
-Known gaps are written as expected-failing tests (`it.fails`) in `tests/security/knownGaps.test.ts` and `tests/orchestrator/knownGaps.test.ts`. Each test names the finding and the roadmap item that closes it. When a gap is closed, its test starts failing and must be moved to a regular test.
+The gaps from the December 2026 audit were written as expected-failing tests (`it.fails`). All of them are closed and run as regular tests: A3–A6 in `tests/orchestrator/resume.test.ts` and F12 in `tests/orchestrator/planner.test.ts`. Each test names the finding and the roadmap item that closed it.
 
 The following Git operations are always blocked:
 
@@ -105,13 +127,12 @@ pytest
 
 - Node.js 20 or later
 - pnpm 9
-- [`claude` CLI](https://docs.claude.com/claude-code), installed and authenticated on the host for planning and code review
-- [`codex` CLI](https://developers.openai.com/codex), installed on the host for secondary review
-- Docker, with the daemon on the same host as the orchestrator, and the sandbox image with `claude` and `codex` for implementation and verification:
+- Docker, with the daemon on the same host as the orchestrator, and the sandbox image with [`claude`](https://docs.claude.com/claude-code) and [`codex`](https://developers.openai.com/codex) for all agent roles and verification:
   ```bash
   docker build -t nokto-agent-sandbox:latest sandbox/
   ```
-  In the sandbox the CLIs authenticate through environment variables only: `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) for Claude, `CODEX_API_KEY` or `OPENAI_API_KEY` for Codex. `~/.claude` and `~/.codex` on the host are not mounted. Without Docker, `run`, `resume` and `verify` need `--unsafe-host`
+  In the sandbox the CLIs authenticate through environment variables only: `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) for Claude, `CODEX_API_KEY` or `OPENAI_API_KEY` for Codex. `~/.claude` and `~/.codex` on the host are not mounted. Without Docker, `run`, `resume`, `plan`, `dry-run`, `review` and `verify` need `--unsafe-host`, and then the CLIs must be installed and authenticated on the host
+- [gitleaks](https://github.com/gitleaks/gitleaks) 8 on `PATH` (or `AGENT_GITLEAKS_BIN`) for the second secret-scan layer. Without it the layer is skipped (`AGENT_GITLEAKS=auto`, the default); `AGENT_GITLEAKS=required` stops the task instead. Tested with 8.28.0
 - `GEMINI_API_KEY` if Google Gemini should be available for code review and secondary review — called directly through the official [Google GenAI SDK](https://github.com/googleapis/js-genai) (`@google/genai`), with the model configurable through `GEMINI_MODEL` (default `gemini-3.5-flash`)
 - `GITHUB_TOKEN` for `run` and `resume`: it is used to verify the base-branch protection (read access to the repository; classic branch protection also needs Administration: read) and to create pull requests. Without it, `run` stops unless `--allow-unprotected-base` is given
 
@@ -124,17 +145,20 @@ allowedImplementers:
 
 Gemini is intentionally never used as an implementer: it is called through the API without a CLI sandbox and structurally cannot modify files. It participates in the review roles, where it only ever receives the diff text.
 
-Sandbox settings:
+Sandbox and pipeline settings:
 
 | Variable                                   | Purpose                                                                                      |
 | ------------------------------------------ | -------------------------------------------------------------------------------------------- |
-| `AGENT_SANDBOX_IMAGE`                      | Image for implementer, verification and egress proxy, default `nokto-agent-sandbox:latest`   |
+| `AGENT_SANDBOX_IMAGE`                      | Image for the agents, verification and egress proxy, default `nokto-agent-sandbox:latest`    |
 | `AGENT_SANDBOX_ALLOW_HOSTS`                | Extra exact hosts, comma separated (`host` = port 443, or `host:port`); no wildcards         |
 | `AGENT_SANDBOX_EGRESS_UPSTREAM`            | Corporate proxy the egress proxy chains to (`http://host:port`)                              |
 | `AGENT_SANDBOX_DOCKER_BIN`                 | Docker CLI, default `docker`                                                                 |
 | `AGENT_SANDBOX_USER`                       | `uid:gid` in the container, default the orchestrator's own (`0:0` with rootless Docker)      |
 | `AGENT_SANDBOX_PIDS_LIMIT`                 | PID limit per container, default 1024                                                        |
 | `AGENT_COMMIT_NAME` / `AGENT_COMMIT_EMAIL` | Identity of the orchestrator's commit, default `nokto-agent` / `nokto-agent@noreply.invalid` |
+| `AGENT_STEP_RETRIES`                       | Retries for planning, validation, review and secondary review, 0–5, default 1                |
+| `AGENT_GITLEAKS`                           | `auto` (default: used when installed), `required` or `off`                                   |
+| `AGENT_GITLEAKS_BIN`                       | gitleaks binary, default `gitleaks` from `PATH`                                              |
 
 Check which providers, binaries and sandbox components are actually available in the environment:
 
@@ -193,6 +217,7 @@ The repository is public on GitHub. The `"private": true` setting in `package.js
 nokto-agent doctor
 nokto-agent doctor --base-branch main
 nokto-agent plan --task tasks/example.yaml
+nokto-agent plan --task tasks/example.yaml --unsafe-host
 nokto-agent dry-run --task tasks/example.yaml
 nokto-agent run --task tasks/example.yaml
 nokto-agent run --task tasks/example.yaml --allow-unprotected-base
@@ -201,25 +226,29 @@ nokto-agent status
 nokto-agent status --task-id <id>
 nokto-agent resume --task-id <id>
 nokto-agent cancel --task-id <id>
+nokto-agent publish --task-id <id>
 nokto-agent review --task <file> --worktree <dir>
 nokto-agent verify --task <file> --worktree <dir>
 ```
 
 The commands are used as follows:
 
-| Command                         | Purpose                                                                                                                                                                                                            |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `doctor`                        | Checks which providers, binaries and sandbox components are available                                                                                                                                              |
-| `doctor --base-branch <branch>` | Also checks the base branch protection; exits with code 1 when it does not meet the requirements                                                                                                                   |
-| `plan`                          | Creates an implementation plan without modifying files                                                                                                                                                             |
-| `dry-run`                       | Plans, validates, and creates a worktree without implementation or pull-request creation. State goes to `<stateDir>/dry-run` and never overwrites the state of a real run                                          |
-| `run`                           | Runs the complete delivery workflow. `--allow-unprotected-base` skips the base-branch requirement and is audited. `--unsafe-host` runs implementer and verification on the host without the sandbox and is audited |
-| `status`                        | Displays all stored tasks                                                                                                                                                                                          |
-| `status --task-id <id>`         | Displays the complete history of one task                                                                                                                                                                          |
-| `resume`                        | Resumes an interrupted task. Takes the same flags as `run`                                                                                                                                                         |
-| `cancel`                        | Cancels an active task                                                                                                                                                                                             |
-| `review`                        | Performs a standalone code review                                                                                                                                                                                  |
-| `verify`                        | Performs standalone verification in the sandbox (`--unsafe-host`: on the host)                                                                                                                                     |
+| Command                         | Purpose                                                                                                                                                                   |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `doctor`                        | Checks which providers, binaries, sandbox components and gitleaks are available                                                                                           |
+| `doctor --base-branch <branch>` | Also checks the base branch protection; exits with code 1 when it does not meet the requirements                                                                          |
+| `plan`                          | Creates an implementation plan in the sandbox without modifying files                                                                                                     |
+| `dry-run`                       | Plans, validates, and creates a worktree without implementation or pull-request creation. State goes to `<stateDir>/dry-run` and never overwrites the state of a real run |
+| `run`                           | Runs the complete delivery workflow. `--allow-unprotected-base` skips the base-branch requirement and is audited                                                          |
+| `status`                        | Displays all stored tasks                                                                                                                                                 |
+| `status --task-id <id>`         | Displays the complete history of one task, with failure kind, `resumable` and model usage                                                                                 |
+| `resume`                        | Continues an interrupted task, or a failed task with a resumable failure kind, from the stored step. Takes the same flags as `run`                                        |
+| `cancel`                        | Cancels a task. A running step stops within about a second; a failed task that could have been resumed becomes final                                                      |
+| `publish`                       | Creates the pull request for a completed task whose pull-request creation failed (`pr_creation_skipped`), with the same guards as `run`                                   |
+| `review`                        | Performs a standalone code review in the sandbox                                                                                                                          |
+| `verify`                        | Performs standalone verification in the sandbox                                                                                                                           |
+
+`plan`, `dry-run`, `run`, `resume`, `review` and `verify` accept `--unsafe-host`: the agents and verification then run on the host without the sandbox, which is audited as `sandbox_disabled`.
 
 Run the CLI directly from the source code during development:
 
@@ -229,7 +258,7 @@ pnpm run cli -- <command>
 
 ## MCP server
 
-The following seven operations are exposed as MCP tools over stdio:
+The following eight operations are exposed as MCP tools over stdio:
 
 ```text
 agent_doctor
@@ -239,9 +268,10 @@ agent_review_task
 agent_get_status
 agent_resume_task
 agent_cancel_task
+agent_publish_task
 ```
 
-`agent_run_task` and `agent_resume_task` accept `allowUnprotectedBase` and `unsafeHost`, and `agent_doctor` accepts `baseBranch`, with the same meaning as the CLI flags. `agent_doctor` returns `{ providers, sandbox }`.
+`agent_run_task` and `agent_resume_task` accept `allowUnprotectedBase` and `unsafeHost`, `agent_plan_task` and `agent_review_task` accept `unsafeHost`, `agent_publish_task` accepts `allowUnprotectedBase`, and `agent_doctor` accepts `baseBranch`, with the same meaning as the CLI flags. `agent_doctor` returns `{ providers, sandbox, gitleaks }`.
 
 Start the built MCP server with:
 
@@ -270,7 +300,8 @@ See `tasks/example.yaml` for a complete example.
 | `acceptanceCriteria`                   | Requirements used to evaluate the implementation plan, review, and result             |
 | `testRequirements.commands`            | Commands executed through the allowlist during verification                           |
 | `constraints.maxRetries`               | Maximum number of correction attempts                                                 |
-| `constraints.timeoutMinutes`           | Currently used only as the timeout per verification command (minimum 60 s)            |
+| `constraints.timeoutMinutes`           | Deadline for each run, from start or resume to pull request (default 30)              |
+| `constraints.maxCostUsd`               | Budget for the task's reported model cost; optional                                   |
 | `constraints.allowedImplementers`      | Implementation agents that may be used                                                |
 | `constraints.reviewers`                | Review providers in order of preference (`claude`, `gemini`)                          |
 | `constraints.secondaryReviewers`       | Secondary-review providers in order of preference (`codex`, `gemini`)                 |
@@ -300,19 +331,19 @@ Run the complete validation chain:
 pnpm run lint && pnpm run format:check && pnpm run typecheck && pnpm run test && pnpm run build
 ```
 
-The suite has 400 tests in 34 files: 378 pass, 5 are expected failures that document known gaps (`it.fails`), and 17 are skipped because they need real provider binaries, paid calls or Docker.
+The suite has 495 tests in 38 files: 468 pass and 27 are skipped because they need real provider binaries, Docker, a real gitleaks binary or paid calls.
 
 The worktree-isolation and verification tests use real Git repositories in temporary directories, not mocks.
 
-Provider adapters are tested with mocked process execution, and the Gemini adapter with a mocked SDK. The standard test suite therefore performs no paid API calls and requires no API keys.
+Provider adapters are tested with mocked process execution, and the Gemini adapter with a mocked SDK. The standard test suite therefore performs no paid API calls and requires no API keys. The gitleaks layer is tested with a fake binary; with `NOKTO_GITLEAKS_TEST_BIN` set to a real gitleaks, the same tests also run against it (the CI job `security` downloads 8.28.0 and checks its SHA-256).
 
-A real integration test against `claude -p` is available through explicit opt-in:
+A real integration test against `claude -p` with a JSON schema is available through explicit opt-in. It costs money and is never run in CI:
 
 ```bash
 RUN_LIVE_PROVIDER_TESTS=1
 ```
 
-The CLI contract test runs the orchestrator's exact argv against the installed `claude` and `codex` binaries. It makes no paid calls: Claude is pointed at a local stub server and Codex stops at authentication. Argument errors fail the test.
+The CLI contract test runs the orchestrator's exact argv against the installed `claude` and `codex` binaries, with the prompt on stdin. It makes no paid calls: Claude is pointed at a local stub server and Codex stops at authentication. Argument errors fail the test. The stub also checks that the prompt arrives from stdin and that `--json-schema` reaches the API request unchanged (claude 2.1.352 sends it as the input schema of a `StructuredOutput` tool). Codex is run with `--output-schema` for the plan and review schemas.
 
 ```bash
 NOKTO_CLI_CONTRACT=1 pnpm exec vitest run tests/contract
@@ -320,7 +351,7 @@ NOKTO_CLI_CONTRACT=1 pnpm exec vitest run tests/contract
 
 The tested versions are pinned in `src/providers/cliVersions.ts` (claude 2.1.352, codex 0.179.0). `doctor` warns when the installed version differs. `sandbox/Dockerfile` installs the same versions; `tests/sandbox/dockerfile.test.ts` checks it.
 
-The sandbox acceptance tests run against real Docker: host credentials are invisible, unlisted hosts and ports are refused, an allowed host is reachable only through the proxy, `AWS_*`, `DATABASE_URL` and `*_API_KEY` are absent, Git can neither commit nor push, and only the worktree is writable:
+The sandbox acceptance tests run against real Docker: host credentials are invisible, unlisted hosts and ports are refused, an allowed host is reachable only through the proxy, `AWS_*`, `DATABASE_URL` and `*_API_KEY` are absent, Git can neither commit nor push, only the worktree is writable, a read-only call (planning, review) cannot write in the worktree or the repository root, input over 128 KiB reaches the agent on stdin, and cancellation removes the container:
 
 ```bash
 docker build -t nokto-agent-sandbox:latest sandbox/
@@ -331,24 +362,25 @@ NOKTO_SANDBOX_DOCKER=1 pnpm exec vitest run tests/sandbox
 
 Directly observed by running the commands below against this repository:
 
-| Check                                             | Result                                                      |
-| ------------------------------------------------- | ----------------------------------------------------------- |
-| `pnpm run lint`                                   | Clean (ESLint)                                              |
-| `pnpm run format:check`                           | Clean (Prettier)                                            |
-| `pnpm run typecheck`                              | Clean (`tsc --noEmit`)                                      |
-| `pnpm run test`                                   | 378 passed, 5 expected failures, 17 skipped (34 test files) |
-| CLI contract test (claude 2.1.352, codex 0.179.0) | 8 passed                                                    |
-| Sandbox acceptance (Docker 29.9.3)                | 8 passed                                                    |
-| `pnpm run build`                                  | Succeeds                                                    |
-| `pnpm audit --prod --audit-level=high`            | No known vulnerabilities (see [SECURITY.md](SECURITY.md))   |
+| Check                                             | Result                                                    |
+| ------------------------------------------------- | --------------------------------------------------------- |
+| `pnpm run lint`                                   | Clean (ESLint)                                            |
+| `pnpm run format:check`                           | Clean (Prettier)                                          |
+| `pnpm run typecheck`                              | Clean (`tsc --noEmit`)                                    |
+| `pnpm run test`                                   | 468 passed, 27 skipped (38 test files)                    |
+| CLI contract test (claude 2.1.352, codex 0.179.0) | 11 passed                                                 |
+| Sandbox tests with Docker 29.9.3                  | 38 passed (6 files, 11 against real Docker)               |
+| gitleaks tests against gitleaks 8.28.0            | 21 passed                                                 |
+| `pnpm run build`                                  | Succeeds                                                  |
+| `pnpm audit --prod --audit-level=high`            | No known vulnerabilities (see [SECURITY.md](SECURITY.md)) |
 
 CI (`.github/workflows/ci.yml`) runs four jobs on every push to `main` and
 every pull request: `validate` (lint, format check, typecheck, test, build),
 `cli-contract` (installs the pinned `claude` and `codex` versions and runs the
 CLI contract test), `sandbox` (builds `sandbox/Dockerfile`, starts both CLIs
 under the container limits and runs the sandbox acceptance tests) and
-`security` (`pnpm audit --prod --audit-level=high`, then `gitleaks` secret
-scanning over the diff).
+`security` (`pnpm audit --prod --audit-level=high`, the gitleaks tests against
+a pinned gitleaks release, then `gitleaks` secret scanning over the diff).
 
 ## Reproducible testing
 
@@ -375,8 +407,8 @@ pnpm run cli -- doctor
 
 Each provider is reported independently and the orchestrator only uses what `doctor` finds. To run the example task with only some providers available:
 
-- The minimum for `run` is the `claude` CLI on the host (planning and primary review) and the sandbox image with `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` set (implementation). Without Docker, `--unsafe-host` runs the implementer on the host instead.
-- With `claude` plus `GEMINI_API_KEY`, Gemini performs the secondary review that would otherwise require the `codex` CLI.
+- Claude plans and validates, so `run` needs the sandbox image with `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` set. Without Docker, `--unsafe-host` runs everything on the host instead, with the CLIs installed and authenticated there.
+- The default implementer is Codex (`CODEX_API_KEY` or `OPENAI_API_KEY`). With only Claude, set `allowedImplementers: [claude]`. Claude then also reviews its own change, so an independent secondary review is required: `codex` in the image or `GEMINI_API_KEY`. Without one, the task stops before verification (`requireIndependentReview`).
 - `run` needs `GITHUB_TOKEN` to verify the base-branch protection. Without a token, `run` stops before planning. With `--allow-unprotected-base`, the run continues, pull-request creation is skipped (never simulated), and the run ends in phase `completed` instead of `pr_created`.
 
 ```bash
@@ -399,12 +431,12 @@ Every call to `claude -p`, `codex exec`, and the Gemini API is a real invocation
 
 The following settings limit resource usage:
 
-- `AGENT_CLAUDE_MAX_BUDGET_USD` is passed to `claude --max-budget-usd` and limits each Claude invocation. The total cost of a task is not limited.
-- `constraints.maxRetries` limits the number of implementation attempts.
+- `constraints.maxCostUsd` is the budget for the task. Before every model call the orchestrator checks the reported cost so far, and stops the task as `budget_exceeded` when the budget is used up. Each Claude call gets `--max-budget-usd` set to the smaller of `AGENT_CLAUDE_MAX_BUDGET_USD` and what remains of the budget.
+- `constraints.timeoutMinutes` is the deadline for each run (start or resume). Every provider call and verification command gets at most the remaining time, and the running call is stopped when the deadline passes (`deadline_exceeded`, resumable).
+- `constraints.maxRetries` limits the number of implementation attempts, and `AGENT_STEP_RETRIES` the retries of each model step.
 - `AGENT_CLAUDE_TIMEOUT_SEC` (default 900), `AGENT_CODEX_TIMEOUT_SEC` (default 1800) and `AGENT_GEMINI_TIMEOUT_SEC` (default 600) limit each provider call.
-- `constraints.timeoutMinutes` is currently used only as the timeout for each verification command (minimum 60 seconds). The total runtime of a task is not enforced.
 
-The Claude CLI reports `total_cost_usd`. The orchestrator parses the value but does not yet store it in the task state or the audit log. Codex and Gemini cost is not measured.
+Usage is stored in the task state (`usage`: cost, calls, calls without a price, input and output tokens) and in the audit log (`provider_call`). Only Claude reports cost (`total_cost_usd`). Codex and Gemini report tokens but no price, so their calls are counted in `unpricedCalls` and are not covered by `maxCostUsd`. A call that is stopped by timeout, deadline or cancellation reports nothing, so its cost is not recorded.
 
 ## Operations
 

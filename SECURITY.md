@@ -33,16 +33,22 @@ Two boundaries worth calling out explicitly:
   attempt (before review, so also after each correction) and again right
   before push in `pr.ts`. See "Scope guard" below.
 - **Pushes only reach agent branches.** See "Push guard" below.
-- **The implementer runs in a container.** It can write the worktree and
-  nothing else, sees no host credentials and reaches only allowlisted hosts.
-  See "Sandbox" below.
+- **Every agent runs in a container.** The implementer can write the
+  worktree and nothing else; the planner, the plan validator and the
+  reviewers get their working directory read-only. None of them sees host
+  credentials, and all reach only allowlisted hosts. See "Sandbox" below.
+- **A model answer is never trusted by shape.** Plans, plan validations and
+  reviews must follow a JSON schema and are validated with zod. A failed call
+  or a wrong shape never approves anything. See "Structured output" below.
 
 ## Sandbox
 
-`src/sandbox/` runs the implementer and the verification commands in Docker.
-`openRunner` opens one sandbox per task (and one per standalone `verify`);
-every call runs in a new container that is removed afterwards
-(`docker rm -f`, also on timeout).
+`src/sandbox/` runs every agent role (planning, plan validation,
+implementation, review, secondary review) and the verification commands in
+Docker. `openRunner` opens one sandbox per task (and one per standalone
+`plan`, `review` or `verify`); every call runs in a new container that is
+removed afterwards (`docker rm -f`, also on timeout and cancellation). The
+prompt reaches the agent CLI on stdin (`docker run -i`), never in an argv.
 
 Container (`buildContainerArgv` in `src/sandbox/docker.ts`):
 
@@ -51,8 +57,11 @@ Container (`buildContainerArgv` in `src/sandbox/docker.ts`):
   `--pids-limit` (default 1024), `--init`, `--pull never`, and the
   orchestrator's uid:gid (`0:0` with rootless Docker, which maps to the
   orchestrator's user).
-- Mounts: the worktree read-write; the repository's shared Git directory
-  read-only; over its `config` a sanitized copy, read-only. Codex also gets
+- Mounts: the working directory, read-write for the implementer and
+  verification and read-only for every other role (planning and plan
+  validation use the repository root, review the worktree); the repository's
+  shared Git directory read-only; over its `config` a sanitized copy,
+  read-only. Codex also gets
   its own temporary directory for the last message. Nothing else from the
   host is mounted: no `~/.gitconfig`, `~/.ssh`, `~/.config/gh`, `~/.claude`
   or `~/.codex`.
@@ -80,7 +89,10 @@ as `deny`. A connection that ignores `HTTPS_PROXY` has no route out.
 
 Failure: missing Docker, missing image, invalid settings or a proxy that
 does not start fail the task before any state is stored, audited as
-`sandbox_unavailable`. A ready sandbox is audited as `sandbox_ready`.
+`sandbox_unavailable`. A provider CLI missing from the image is
+`provider_unavailable`: the implementer moves on to the next provider in
+`allowedImplementers` (`implementer_unavailable`), the reviewers to the next
+in `reviewers` or `secondaryReviewers`. A ready sandbox is audited as `sandbox_ready`.
 `--unsafe-host` (MCP: `unsafeHost`) runs on the host instead and is audited
 as `sandbox_disabled`; then the agent gets `agentEnv()` (an allowlist of
 names) and verification `verifyEnv()` with an empty temporary HOME, but
@@ -90,8 +102,34 @@ nothing bounds file or network access.
 (`NOKTO_SANDBOX_DOCKER=1`): host credential files are invisible, unlisted
 hosts and ports get 403, an allowed host is reachable through the proxy and
 not directly, foreign variables are absent, Git has no remote and cannot
-commit or push, only the worktree is writable, a timeout removes the
-container, and `close()` removes proxy and networks.
+commit or push, only the worktree is writable, a read-only call can write
+neither the worktree nor the repository root, input over 128 KiB reaches the
+agent on stdin, a timeout and an abort remove the container, and `close()`
+removes proxy and networks.
+
+## Structured output
+
+`src/providers/provider.ts`, `src/orchestrator/modelCall.ts`,
+`src/orchestrator/schemas.ts`:
+
+- Planning, plan validation and review send a JSON schema with the call:
+  `claude --json-schema`, `codex exec --output-schema <file>`, Gemini
+  `responseJsonSchema`. The answer is validated with a zod schema whatever
+  the provider claims: a plan needs at least one step with typed fields, a
+  review a boolean `approved` and typed findings. An answer with several
+  different valid objects is rejected as ambiguous.
+- A failed call, a timeout or an answer with the wrong shape is a
+  `ProviderCallError`, never an approval or a rejection. The step is retried
+  (`AGENT_STEP_RETRIES`, default 1) and the task then stops as
+  `provider_error`, which can be resumed.
+- Each call is audited as `provider_call` with role, provider, model,
+  duration, tokens and cost (when reported). Prompts and answers are not
+  written to the audit log.
+- `TaskRun` enforces the task's deadline (`timeoutMinutes`), budget
+  (`maxCostUsd`) and cancellation on every call: the call gets at most the
+  time left, Claude gets `--max-budget-usd` capped by what is left of the
+  budget, and a running call is aborted through an `AbortSignal` when the
+  task is cancelled or the deadline passes.
 
 ## Orchestrator commit
 
@@ -208,8 +246,8 @@ push. The event is written to the audit log as `scope_violation` (with `stage`
 
 ## Secret gate
 
-`src/orchestrator/secretGate.ts` scans with the patterns in
-`src/security/secretScan.ts`: GitHub, GitLab, npm, Shopify, Stripe, OpenAI,
+`src/orchestrator/secretGate.ts` scans in two layers. The first uses the
+patterns in `src/security/secretScan.ts`: GitHub, GitLab, npm, Shopify, Stripe, OpenAI,
 Anthropic, Google, AWS (key id and secret key), Slack (token and webhook),
 SendGrid and Hugging Face tokens, JWTs, private keys with key material,
 credentials in URLs, assignments to secret-named variables, and comments that
@@ -217,6 +255,19 @@ switch off secret scanners (`gitleaks:allow`, `pragma: allowlist secret`,
 `trufflehog:ignore`). Generic rules require a digit and, for quoted values,
 an entropy of at least 3.5 bits per character, and skip placeholders such as
 `${VAR}` and `<password>`.
+
+The second layer is gitleaks (`src/security/gitleaks.ts`) with its default
+rules, on the same text: `gitleaks stdin --config <file> --no-banner
+--report-format json --report-path - --redact --ignore-gitleaks-allow
+--exit-code 2 --log-level error`, run in a temporary directory. The
+configuration file only extends the default rules (`[extend] useDefault =
+true`), so the scanned repository's `.gitleaks.toml`, `.gitleaksignore` and
+`gitleaks:allow` comments have no effect. Exit code 2 with findings is a hit;
+any other non-zero exit, a timeout, a report that is not a JSON array, or exit
+2 with an empty report stops the task (`ScopeInspectionError`). Only rule ids
+are used, never the matched text. `AGENT_GITLEAKS` selects the mode: `auto`
+(default) skips the layer when the binary is missing, `required` stops the
+task, `off` skips it. `secret_scan_passed` records whether the layer ran.
 
 The scan runs three times:
 
@@ -227,7 +278,8 @@ The scan runs three times:
 3. **Before PR creation**, over the pull-request title, body and labels.
 
 A failed or truncated `git log` stops the task (`ScopeInspectionError`). A hit
-throws `SecretsDetectedError`: the task ends in `failed`, nothing is pushed
+in either layer throws `SecretsDetectedError` (gitleaks hits are named
+`gitleaks:<rule-id>`): the task ends in `failed`, nothing is pushed
 and no pull request is created. The worktree is removed and the agent branch
 is kept in the local repository for inspection (quarantine). The audit log
 gets `secret_detected` with the stage, the pattern names and the branch, never
@@ -243,8 +295,12 @@ the matched text. A clean scan before review is recorded as
   failed, timed-out or truncated diff read is a rejected review.
 - An empty diff, or a diff over 100,000 characters, is a rejected review. The
   diff is never truncated, so a reviewer cannot approve code it did not see.
-- The output is parsed with a zod schema. Output without valid JSON, with the
-  wrong shape, or with `approved` that is not a boolean is a rejected review.
+- The output must follow the review JSON schema and is parsed with zod.
+  Output without valid JSON, with the wrong shape, or with `approved` that is
+  not a boolean is a provider error: the step is retried and the task then
+  stops as `provider_error`. It never approves.
+- Claude and Codex review in the sandbox with the worktree read-only. Gemini
+  receives only the diff text.
 - Severities are normalised (`critical` → `blocker`, `high`/`medium` →
   `major`, `low`/`warning` → `minor`, `note`/`nit` → `info`); an unknown
   severity counts as `blocker`.
@@ -362,8 +418,9 @@ audited as `base_protection_failed`.
 ## Process control
 
 `runCommand` (`src/providers/exec.ts`) starts every Claude, Codex and
-verification process as the leader of its own process group. At timeout the
-group gets SIGTERM, then SIGKILL after 5 seconds. When the leader exits, the
+verification process as the leader of its own process group. At timeout, at
+the task's deadline and on `cancel` (through an `AbortSignal`) the group
+gets SIGTERM, then SIGKILL after 5 seconds. When the leader exits, the
 rest of the group is killed, so background processes started by an agent or
 a test command do not outlive the step. The promise resolves even if a
 detached descendant keeps stdout open. Groups still alive when the
@@ -386,26 +443,48 @@ does not survive either.
   taken over; a lock from another host is never taken over automatically.
 - Dry-run state and audit go to separate `dry-run` directories and never
   overwrite the state of a real run.
+- `resume` continues only from a commit the orchestrator made: the worktree
+  and the agent branch must point at the stored `headSha`, otherwise the task
+  stops as `policy_violation`. The scope guard and the secret scan run again
+  before review and before push. An attempt without a commit is discarded
+  (worktree and branch removed).
+- `publish` applies the same checks before it pushes a completed task whose
+  pull-request creation failed: base-branch preflight, unchanged Git config
+  fingerprint, the orchestrator's commit, scope guard, remote base and both
+  secret-scan layers.
 
 ## Known limitations
 
-- **Known gaps are tests.** `tests/security/knownGaps.test.ts` and
-  `tests/orchestrator/knownGaps.test.ts` describe the desired behaviour as
-  expected failures (`it.fails`): plan JSON not validated by type (F12), and
-  resume, retry and cancel semantics (A3–A6). Inline interpreter code (S4)
-  and Git mutations in the repository root (S5) are now blocked by the
-  allowlist and tested as regular tests.
-- **The secret scanner only knows its patterns.** A secret in a format it has
-  no rule for, or split across lines or files, is not found. gitleaks runs in
-  this repository's own CI over pull-request commits, not inside the pipeline: it honours inline
-  `gitleaks:allow` comments and ignore files in the scanned repository, so it
-  would need its own allowlist configuration before it can act as a gate.
-- **Reviewers can read more than the diff.** The Claude reviewer runs in
-  plan mode with the repository root as working directory, and the Codex
-  reviewer in a read-only sandbox in the worktree. Both can read files there,
-  so a secret already in a readable file can reach the provider. The secret
-  gate covers what the implementer committed, not what the repository already
-  contains.
+- **The gaps from the December 2026 audit are closed.** Plan JSON validated
+  by type (F12) and resume, retry and cancel semantics (A3–A6) were written as
+  expected failures (`it.fails`) and now run as regular tests in
+  `tests/orchestrator/planner.test.ts` and `tests/orchestrator/resume.test.ts`.
+  Inline interpreter code (S4) and Git mutations in the repository root (S5)
+  are blocked by the allowlist.
+- **The secret scanners only know their rules.** A secret in a format
+  neither the patterns nor gitleaks' default rules cover, or split across
+  lines or files, is not found. With `AGENT_GITLEAKS=auto` and no binary,
+  only the first layer runs; `doctor` shows it.
+- **The planner and the reviewers can read more than they need.** Planning
+  and plan validation mount the repository root read-only, including files
+  that are not committed: a `.env` file, and the state, audit and worktree
+  directories when they are under the root (the default). Review mounts the
+  worktree read-only. A secret in a readable file can reach the provider. The
+  secret gate covers what the implementer committed, not what the repository
+  already contains. This was also true before, when these roles ran on the
+  host with the same working directories.
+- **The budget covers only Claude.** Codex and Gemini report tokens but no
+  price; their calls are counted in `unpricedCalls` and are not limited by
+  `maxCostUsd`. A call stopped by timeout, deadline or cancellation reports
+  nothing, so its cost is not recorded and the budget can be exceeded by
+  that call.
+- **Schema support per provider is partly ukjent.** Claude 2.1.352 sends the
+  schema unchanged as the input schema of a `StructuredOutput` tool
+  (verified against a local stub). Codex `--output-schema` is accepted by the
+  CLI; whether OpenAI's strict mode accepts `minItems` and the other keywords
+  is ukjent. Gemini `responseJsonSchema` with `type: ["string", "null"]` and
+  `additionalProperties` is ukjent. The zod check applies either way, so an
+  unsupported keyword can cause a provider error, not an approval.
 - **Immutability is checked on the net diff.** An intermediate commit may
   change an immutable file as long as a later commit restores it; every
   commit is still checked against the other path rules.
@@ -413,7 +492,7 @@ does not survive either.
   access. A token whose owner is on a bypass list can still push to the base
   branch. The check runs once when a run starts.
 
-- **`--unsafe-host` is not a sandbox.** It runs the implementer as the
+- **`--unsafe-host` is not a sandbox.** It runs the agents as the
   orchestrator's OS user. The agent can then write to `.git`, to
   `~/.gitconfig` or to credential stores on disk, read `gh auth` files or SSH
   keys, and reach any host. Verification still runs `package.json` scripts
@@ -428,10 +507,6 @@ does not survive either.
 - **The agent can read the whole object store.** The shared Git directory is
   mounted read-only, so objects and refs from every branch in the local
   repository are readable, not only the base.
-- **Planner and reviewers run on the host.** Claude (plan mode, repository
-  root) and Codex (read-only sandbox, worktree) run outside Docker with
-  `agentEnv()`. They do not write files, but they can read what the
-  orchestrator's user can read.
 - **Codex's own sandbox inside Docker is not verified.** Codex starts its
   commands under its own Linux sandbox. Whether that works inside the
   container (no capabilities, `no-new-privileges`) has not been tested with

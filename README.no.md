@@ -11,23 +11,23 @@ Løsningen er bygget og brukt i produksjon av [Nokto](https://nokto.no). Manglen
 ## Arbeidsflyt
 
 1. **Planlegging**
-   Claude utarbeider en implementeringsplan med kun lesetilgang og uten å endre filer.
+   Claude utarbeider en implementeringsplan i Docker-sandboxen, med repo-roten montert skrivebeskyttet, i plan-modus og med bare verktøyene `Read`, `Glob` og `Grep`. Svaret må følge et JSON-skjema (`claude --json-schema`) og valideres med zod: en plan med feil typer eller uten steg avvises.
 
 2. **Validering**
-   Planen kontrolleres med statiske sjekker for tillatte filstier, hardblokkerte områder, beskyttede filer og hemmeligheter. Den kan i tillegg vurderes av en språkmodell mot egendefinerte kvalitetsprofiler via `AGENT_PROFILE_FILES`.
+   Planen kontrolleres med statiske sjekker for tillatte filstier, hardblokkerte områder, beskyttede filer og hemmeligheter. Den kan i tillegg vurderes av en språkmodell mot egendefinerte kvalitetsprofiler via `AGENT_PROFILE_FILES`, i sandboxen som planleggingen. En plan godkjennes aldri uten et gyldig svar.
 
 3. **Isolering**
    Det opprettes en separat Git-worktree fra en ny branch med navneformatet `agent/<id>-<forsøk>`. Agentene arbeider aldri direkte i hovedarbeidskopien.
 
 4. **Implementering**
-   Codex er primær implementerer. Claude brukes når Codex-CLI-en ikke er installert; et Codex-kall som feiler, prøves ikke på nytt med Claude. Tillatte implementeringsagenter styres av `allowedImplementers` i oppgavekontrakten.
-   Implementereren kjører i Docker-sandboxen (se [Sikkerhet](#sikkerhet)): bare worktreet er skrivbart, HOME er tom, Git-metadata er skrivebeskyttet uten remotes eller legitimasjon, og all nettverkstrafikk går gjennom en egress-proxy med allowlist for verter. Agenten committer ikke. Orkestratoren kontrollerer at Git-konfigurasjonen er uendret og committer deretter alle endringer i worktreet med fast identitet (`AGENT_COMMIT_NAME`/`AGENT_COMMIT_EMAIL`, standard `nokto-agent`). `--unsafe-host` kjører implementereren på verten uten isolasjon og auditeres.
+   Første leverandør i `allowedImplementers` (standard `codex`) som er installert i sandbox-imaget, brukes. En leverandør som ikke kan startes, hoppes over og registreres som `implementer_unavailable`; et kall som feiler, er et mislykket forsøk og prøves ikke på nytt med en annen leverandør. Prompten går til CLI-en på stdin, aldri som argument.
+   Implementereren kjører i Docker-sandboxen (se [Sikkerhet](#sikkerhet)): bare worktreet er skrivbart, HOME er tom, Git-metadata er skrivebeskyttet uten remotes eller legitimasjon, og all nettverkstrafikk går gjennom en egress-proxy med allowlist for verter. Agenten committer ikke. Orkestratoren kontrollerer at Git-konfigurasjonen er uendret og committer deretter alle endringer i worktreet med fast identitet (`AGENT_COMMIT_NAME`/`AGENT_COMMIT_EMAIL`, standard `nokto-agent`). `--unsafe-host` kjører agentene på verten uten isolasjon og auditeres.
 
 5. **Kodegjennomgang**
-   Diffen gjennomgås av første tilgjengelige leverandør i oppgavens `reviewers`-liste – Claude som standard, med Gemini (via Google GenAI SDK) som reserve når Claude-CLI-en ikke er tilgjengelig. Gjennomgangen får nøyaktig base-til-head-diffen som besto scope-vakten og hemmelighetsskanningen, ikke implementererens egen oppsummering. Gjennomgangen feiler lukket: output som ikke kan parses eller har feil form, ukjent alvorlighetsgrad, et `blocker`- eller `major`-funn eller en mislykket lesing av diffen avviser endringen. En tom diff eller en diff over 100 000 tegn avvises, den kuttes aldri.
+   Diffen gjennomgås av første tilgjengelige leverandør i oppgavens `reviewers`-liste – Claude som standard, med Gemini (via Google GenAI SDK) som reserve når Claude-CLI-en ikke er tilgjengelig. Claude og Codex gjennomgår i sandboxen med worktreet montert skrivebeskyttet; Gemini får bare diffteksten. Gjennomgangen får nøyaktig base-til-head-diffen som besto scope-vakten og hemmelighetsskanningen, ikke implementererens egen oppsummering. Svaret må følge et JSON-skjema og valideres med zod. Gjennomgangen feiler lukket: et `blocker`- eller `major`-funn, ukjent alvorlighetsgrad (behandles som `blocker`) eller en mislykket lesing av diffen avviser endringen. En tom diff eller en diff over 100 000 tegn avvises, den kuttes aldri. Et kall som feiler, eller et svar med feil form, godkjenner aldri: steget prøves på nytt (`AGENT_STEP_RETRIES`, standard 1), og deretter stopper oppgaven som `provider_error` og kan gjenopptas.
 
 6. **Sekundær kontroll**
-   En ekstra kontroll kjøres når Claude har implementert endringen, eller når den primære gjennomgangen har avdekket vesentlige funn. Leverandøren er første tilgjengelige i `secondaryReviewers` – Codex i en skrivebeskyttet sandbox som standard, med Gemini som reserve når Codex-CLI-en ikke er installert. Minst én gjennomgang må komme fra en annen leverandør enn implementereren. Gjør ingen det, feiler oppgaven før verifisering, og ingenting pushes (`constraints.requireIndependentReview`, standard `true`). Settes den til `false`, fortsetter oppgaven, og `independent_review_waived` registreres i auditloggen.
+   En ekstra kontroll kjøres når implementereren også står i `reviewers` (den kan ha gjennomgått sin egen endring), eller når den primære gjennomgangen fant et `major`-funn. Leverandøren er første tilgjengelige i `secondaryReviewers` – Codex i en skrivebeskyttet sandbox som standard, med Gemini som reserve når Codex-CLI-en ikke er installert. Minst én gjennomgang må komme fra en annen leverandør enn implementereren. Gjør ingen det, feiler oppgaven før verifisering, og ingenting pushes (`constraints.requireIndependentReview`, standard `true`). Settes den til `false`, fortsetter oppgaven, og `independent_review_waived` registreres i auditloggen.
 
 7. **Verifisering**
    Kommandoene i `testRequirements.commands` kjøres i worktreet gjennom en eksplisitt kommando-allowlist, i samme sandbox som implementereren. Med `--unsafe-host` kjører de på verten med allowlistet miljø og tom HOME.
@@ -41,39 +41,61 @@ Løsningen er bygget og brukt i produksjon av [Nokto](https://nokto.no). Manglen
 10. **Pull request**
     Hver commit (patch, melding og forfatter) hemmelighetsskannes på nytt, og det samme gjør tittel, tekst og etiketter for pull requesten. Først da pushes grenen og åpnes som pull request med en full rapport som inkluderer implementeringsplan, gjennomgangsfunn og verifiseringsresultater. Endringen må merges av et menneske.
 
-Tilstanden lagres atomisk etter hvert steg og valideres mot et skjema når den lastes. `resume` gjenbruker en godkjent plan og starter et nytt implementeringsforsøk. Den fortsetter ikke fra nøyaktig steget der kjøringen stoppet, og worktreet fra det avbrutte forsøket fjernes ikke automatisk (se [RUNBOOK.no.md](RUNBOOK.no.md)).
+Tilstanden lagres atomisk etter hvert steg og valideres mot et skjema når den lastes. `resume` fortsetter fra lagret steg. En godkjent plan gjenbrukes. Et forsøk med commit fra orkestratoren fortsetter etter siste fullførte steg (`committed`, `reviewed`, `verified`), i sitt eksisterende worktree eller i et nytt worktree festet til grenen. Worktree og gren må fortsatt stå på den commiten; ellers stopper oppgaven. Scope-vakten og hemmelighetsskanningen kjøres alltid på nytt. Et forsøk uten commit ryddes (worktree og gren) og teller ikke mot `maxRetries`. En feilet oppgave kan gjenopptas når feiltypen kan gjenopptas (se [Feiltyper](#feiltyper)).
+
+`constraints.timeoutMinutes` er fristen for hver kjøring, fra start eller resume til pull request, og `constraints.maxCostUsd` er budsjettet for oppgavens rapporterte modellkostnad. `cancel`, fristen og budsjettet stopper steget som kjører: agentens prosessgruppe eller containeren stoppes.
 
 Hver oppgave-id har en eksklusiv lås mens den kjører, så CLI og MCP-serveren aldri kjører samme oppgave samtidig. En ny `run` for en id som allerede har lagret status, avvises; bruk `resume`.
 
 Før en ekte kjøring må basegrenen kreve pull request med minst én godkjenning og blokkere force-push. Sjekken leser GitHub-rulesets og klassisk grenbeskyttelse, og feiler lukket når beskyttelsen ikke kan leses.
 
-Alle hendelser lagres i en append-only JSONL-auditlogg. Hemmeligheter redigeres før de skrives til loggen.
+Alle hendelser lagres i en append-only JSONL-auditlogg. Hemmeligheter redigeres før de skrives til loggen. Hvert modellkall registreres som `provider_call` med rolle, leverandør, modell, varighet, tokens og kostnad når leverandøren rapporterer dem.
+
+### Feiltyper
+
+En oppgave som stopper, lagrer `failure: { kind, reason, at }`. `status` viser den sammen med `resumable`.
+
+| Type                   | Årsak                                                                                   | Kan gjenopptas | Teller mot `maxRetries` |
+| ---------------------- | --------------------------------------------------------------------------------------- | -------------- | ----------------------- |
+| `impl_failed`          | Implementereren ble ferdig uten å lykkes                                                | Nei            | Ja                      |
+| `review_rejected`      | Gjennomgang eller sekundær kontroll avviste endringen                                   | Nei            | Ja                      |
+| `verify_failed`        | En verifiseringskommando feilet                                                         | Nei            | Ja                      |
+| `provider_unavailable` | Ingen tillatt leverandør kan startes                                                    | Ja             | Nei                     |
+| `provider_error`       | Et leverandørkall feilet eller ga svar med feil form, etter nye forsøk                  | Ja             | Nei                     |
+| `infra`                | Worktree, Git eller annen infrastruktur feilet                                          | Ja             | Nei                     |
+| `deadline_exceeded`    | `timeoutMinutes` passert                                                                | Ja             | Nei                     |
+| `budget_exceeded`      | `maxCostUsd` nådd                                                                       | Nei            | Nei                     |
+| `cancelled`            | `cancel`                                                                                | Nei            | Nei                     |
+| `policy_violation`     | Scope-vakt, hemmelighetsport, Git-integritet, flyttet gren, ingen uavhengig gjennomgang | Nei            | Nei                     |
+| `plan_rejected`        | Planvalideringen avviste planen                                                         | Nei            | Nei                     |
+
+De tre første er mislykkede forsøk: neste forsøk får begrunnelsen som tilbakemelding, og oppgaven feiler med den siste når `maxRetries` er brukt opp. Et forsøk som stoppes av en feiltype som kan gjenopptas, beholder grenen når det har en commit, og fortsetter fra lagret steg ved `resume`; uten commit merkes det `interrupted` og teller ikke.
 
 ## Sikkerhet
 
 Se [SECURITY.md](SECURITY.md) (engelsk) for rapporteringskanal og kjente
 begrensninger, og for hvordan scope- og push-vakten virker.
 
-| Kontroll                                      | Beskyttelse                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Argv-basert prosesskjøring uten `shell: true` | Hindrer kommandoinjeksjon strukturelt, uten å være avhengig av tekstsanitering                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| Binær-allowlist                               | Begrenser binærfilene orkestratoren selv kjører (verifiseringskommandoer og Git). Den begrenser ikke agentene, som kjører med egne verktøytillatelser. Innebygd kode blokkeres (`node -e`/`-p`, `python3 -c`, skript fra stdin, `npx` uten `--no`, `pnpm dlx`). Skript i worktreet kjører fortsatt: isolasjonen kommer fra sandboxen                                                                                                                                                                                                                                                                                                                                                                                     |
-| Git-subkommandoregler                         | Blokkerer destruktive eller risikable Git-operasjoner. I repo-roten kjører bare lesende subkommandoer; orkestratorens egne `worktree`-, `branch`- og `fetch`-kall er eksplisitt merket                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| Force-push-blokkering                         | Nekter `--force` og `--force-with-lease`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| Beskyttelse av hovedbranch                    | Push går bare til eksplisitte grener under agentprefikset; `main`, `master`, `baseBranch` og `origin/HEAD` er blokkert                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| Preflight for basegren                        | `run` og `resume` stopper med mindre basegrenen krever pull request med minst én godkjenning og blokkerer force-push. Manglende token eller uleselig beskyttelse feiler lukket. `--allow-unprotected-base` overstyrer og logges i auditloggen                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| Scope-vakt på faktisk diff                    | Endrede, slettede, flyttede og usporede filer, og hver commit for seg, sjekkes før gjennomgang og før push mot hardblokken, `allowedPaths`/`disallowedPaths`, beskyttede filer og `immutablePaths`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| Worktree-krav                                 | Nekter muterende Git-operasjoner utenfor en isolert worktree                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| Sandbox (Docker)                              | Implementerer og verifisering kjører i én container per kall: skrivebeskyttet rotfilsystem, tom tmpfs-HOME, `--cap-drop ALL`, `no-new-privileges`, PID-grense og brukerens uid:gid. Bare worktreet er skrivbart; Git-metadata er skrivebeskyttet med sanert konfigurasjon (ingen remotes, legitimasjon, filtre eller includes). Containeren står på et internt nett der eneste utgang er en egress-proxy som slipper gjennom eksakte verter: `api.anthropic.com`, `api.openai.com`, `registry.npmjs.org` og `AGENT_SANDBOX_ALLOW_HOSTS`. Agenten får bare leverandørnøklene; verifisering får ingen. Mangler Docker eller image, feiler kjøringen lukket. `--unsafe-host` overstyrer og auditeres som `sandbox_disabled` |
-| Orkestrator-commit                            | Agenten committer ikke. Orkestratoren committer worktreet med hooks av, uten signering, uten global konfigurasjon og med fast identitet, etter å ha kontrollert at Git-konfigurasjonen er uendret. Scope-vakt, hemmelighetsskanning, gjennomgang og push ser samme commit                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| Hemmelighetsskanning                          | Skanner planen, hver commit før gjennomgang og igjen før push (patch, melding, forfatter), og teksten i pull requesten. Et treff feiler oppgaven og beholder grenen lokalt i karantene. Oppdager de 11 formatene i `tests/security/secretScan.test.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| Redigering av auditlogger                     | Fjerner hemmeligheter før hendelser lagres                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| Codex-sandbox-hardblokkering                  | Avviser Codex-konfigurasjonen `danger-full-access` ved innlasting, uavhengig av miljøvariabler                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| Reell miljøkontroll                           | `doctor` kontrollerer de faktiske binærfilene og antar aldri at en leverandør eller avhengighet er tilgjengelig. Den viser også om installerte `claude`- og `codex`-versjoner er kontrakttestet, og om Docker, sandbox-imaget og CLI-ene i det er tilgjengelige                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| Prosesskontroll                               | Claude, Codex og verifiseringskommandoer kjører i egen prosessgruppe. Ved timeout får gruppen SIGTERM og deretter SIGKILL etter 5 sekunder, så underprosesser overlever ikke. I sandboxen fjernes containeren etter hvert kall, også ved timeout                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| Integritet i oppgavestatus                    | Oppgave-id valideres før den blir en filsti, lagret status valideres mot skjema, én lås per oppgave, og dry-run skriver til et eget navnerom                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| Kontroll                                      | Beskyttelse                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Argv-basert prosesskjøring uten `shell: true` | Hindrer kommandoinjeksjon strukturelt, uten å være avhengig av tekstsanitering                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Binær-allowlist                               | Begrenser binærfilene orkestratoren selv kjører (verifiseringskommandoer og Git). Den begrenser ikke agentene, som kjører med egne verktøytillatelser. Innebygd kode blokkeres (`node -e`/`-p`, `python3 -c`, skript fra stdin, `npx` uten `--no`, `pnpm dlx`). Skript i worktreet kjører fortsatt: isolasjonen kommer fra sandboxen                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Git-subkommandoregler                         | Blokkerer destruktive eller risikable Git-operasjoner. I repo-roten kjører bare lesende subkommandoer; orkestratorens egne `worktree`-, `branch`- og `fetch`-kall er eksplisitt merket                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Force-push-blokkering                         | Nekter `--force` og `--force-with-lease`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Beskyttelse av hovedbranch                    | Push går bare til eksplisitte grener under agentprefikset; `main`, `master`, `baseBranch` og `origin/HEAD` er blokkert                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Preflight for basegren                        | `run` og `resume` stopper med mindre basegrenen krever pull request med minst én godkjenning og blokkerer force-push. Manglende token eller uleselig beskyttelse feiler lukket. `--allow-unprotected-base` overstyrer og logges i auditloggen                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Scope-vakt på faktisk diff                    | Endrede, slettede, flyttede og usporede filer, og hver commit for seg, sjekkes før gjennomgang og før push mot hardblokken, `allowedPaths`/`disallowedPaths`, beskyttede filer og `immutablePaths`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Worktree-krav                                 | Nekter muterende Git-operasjoner utenfor en isolert worktree                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Sandbox (Docker)                              | Alle agentroller (planlegging, validering, implementering, gjennomgang, sekundær kontroll) og verifisering kjører i én container per kall. Planlegging og gjennomgang monterer arbeidskatalogen skrivebeskyttet: skrivebeskyttet rotfilsystem, tom tmpfs-HOME, `--cap-drop ALL`, `no-new-privileges`, PID-grense og brukerens uid:gid. Bare worktreet er skrivbart; Git-metadata er skrivebeskyttet med sanert konfigurasjon (ingen remotes, legitimasjon, filtre eller includes). Containeren står på et internt nett der eneste utgang er en egress-proxy som slipper gjennom eksakte verter: `api.anthropic.com`, `api.openai.com`, `registry.npmjs.org` og `AGENT_SANDBOX_ALLOW_HOSTS`. Agenten får bare leverandørnøklene; verifisering får ingen. Mangler Docker eller image, feiler kjøringen lukket. `--unsafe-host` overstyrer og auditeres som `sandbox_disabled` |
+| Orkestrator-commit                            | Agenten committer ikke. Orkestratoren committer worktreet med hooks av, uten signering, uten global konfigurasjon og med fast identitet, etter å ha kontrollert at Git-konfigurasjonen er uendret. Scope-vakt, hemmelighetsskanning, gjennomgang og push ser samme commit                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| Hemmelighetsskanning                          | Skanner planen, hver commit før gjennomgang og igjen før push (patch, melding, forfatter), og teksten i pull requesten. Et treff feiler oppgaven og beholder grenen lokalt i karantene. To lag på commitene: orkestratorens egne mønstre (de 11 formatene i `tests/security/secretScan.test.ts`) og gitleaks med standardreglene, uten repoets egen gitleaks-konfigurasjon og uten å respektere `gitleaks:allow`-kommentarer (`AGENT_GITLEAKS`)                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| Redigering av auditlogger                     | Fjerner hemmeligheter før hendelser lagres                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Codex-sandbox-hardblokkering                  | Avviser Codex-konfigurasjonen `danger-full-access` ved innlasting, uavhengig av miljøvariabler                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Reell miljøkontroll                           | `doctor` kontrollerer de faktiske binærfilene og antar aldri at en leverandør eller avhengighet er tilgjengelig. Den viser også om installerte `claude`- og `codex`-versjoner er kontrakttestet, og om Docker, sandbox-imaget og CLI-ene i det er tilgjengelige                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| Prosesskontroll                               | Claude, Codex og verifiseringskommandoer kjører i egen prosessgruppe. Ved timeout, `cancel` eller oppgavens frist får gruppen SIGTERM og deretter SIGKILL etter 5 sekunder, så underprosesser overlever ikke. I sandboxen fjernes containeren etter hvert kall, også ved timeout og kansellering                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Integritet i oppgavestatus                    | Oppgave-id valideres før den blir en filsti, lagret status valideres mot skjema, én lås per oppgave, og dry-run skriver til et eget navnerom                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
-Kjente hull er skrevet som tester som forventes å feile (`it.fails`) i `tests/security/knownGaps.test.ts` og `tests/orchestrator/knownGaps.test.ts`. Hver test oppgir funnet og veikartpunktet som lukker det. Når et hull lukkes, begynner testen å feile og må flyttes til en vanlig test.
+Hullene fra revisjonen i desember 2026 ble skrevet som tester som forventes å feile (`it.fails`). Alle er lukket og kjører som vanlige tester: A3–A6 i `tests/orchestrator/resume.test.ts` og F12 i `tests/orchestrator/planner.test.ts`. Hver test oppgir funnet og veikartpunktet som lukket det.
 
 Følgende Git-operasjoner er alltid blokkert:
 
@@ -105,13 +127,12 @@ pytest
 
 - Node.js 20 eller nyere
 - pnpm 9
-- [`claude` CLI](https://docs.claude.com/claude-code), installert og innlogget på verten for planlegging og kodegjennomgang
-- [`codex` CLI](https://developers.openai.com/codex), installert på verten for sekundær kontroll
-- Docker, med daemonen på samme vert som orkestratoren, og sandbox-imaget med `claude` og `codex` for implementering og verifisering:
+- Docker, med daemonen på samme vert som orkestratoren, og sandbox-imaget med [`claude`](https://docs.claude.com/claude-code) og [`codex`](https://developers.openai.com/codex) for alle agentroller og verifisering:
   ```bash
   docker build -t nokto-agent-sandbox:latest sandbox/
   ```
-  I sandboxen autentiserer CLI-ene seg bare via miljøvariabler: `ANTHROPIC_API_KEY` eller `CLAUDE_CODE_OAUTH_TOKEN` (fra `claude setup-token`) for Claude, `CODEX_API_KEY` eller `OPENAI_API_KEY` for Codex. `~/.claude` og `~/.codex` på verten monteres ikke. Uten Docker krever `run`, `resume` og `verify` `--unsafe-host`
+  I sandboxen autentiserer CLI-ene seg bare via miljøvariabler: `ANTHROPIC_API_KEY` eller `CLAUDE_CODE_OAUTH_TOKEN` (fra `claude setup-token`) for Claude, `CODEX_API_KEY` eller `OPENAI_API_KEY` for Codex. `~/.claude` og `~/.codex` på verten monteres ikke. Uten Docker krever `run`, `resume`, `plan`, `dry-run`, `review` og `verify` `--unsafe-host`, og da må CLI-ene være installert og innlogget på verten
+- [gitleaks](https://github.com/gitleaks/gitleaks) 8 på `PATH` (eller `AGENT_GITLEAKS_BIN`) for det andre laget i hemmelighetsskanningen. Uten den hoppes laget over (`AGENT_GITLEAKS=auto`, standard); `AGENT_GITLEAKS=required` stopper oppgaven i stedet. Testet med 8.28.0
 - `GITHUB_TOKEN` for `run` og `resume`: brukes til å verifisere grenbeskyttelsen til basegrenen (lesetilgang til repoet; klassisk grenbeskyttelse krever i tillegg Administration: read) og til å opprette pull requests. Uten token stopper `run` med mindre `--allow-unprotected-base` er gitt
 
 Codex er valgfritt. Claude kan brukes som eneste implementerer ved å angi:
@@ -121,17 +142,20 @@ allowedImplementers:
   - claude
 ```
 
-Sandbox-innstillinger:
+Sandbox- og pipeline-innstillinger:
 
 | Variabel                                   | Formål                                                                                       |
 | ------------------------------------------ | -------------------------------------------------------------------------------------------- |
-| `AGENT_SANDBOX_IMAGE`                      | Image for implementerer, verifisering og egress-proxy, standard `nokto-agent-sandbox:latest` |
+| `AGENT_SANDBOX_IMAGE`                      | Image for agentene, verifisering og egress-proxy, standard `nokto-agent-sandbox:latest`      |
 | `AGENT_SANDBOX_ALLOW_HOSTS`                | Ekstra eksakte verter, kommaseparert (`vert` = port 443, eller `vert:port`); ingen jokertegn |
 | `AGENT_SANDBOX_EGRESS_UPSTREAM`            | Bedriftsproxy som egress-proxyen kjeder til (`http://vert:port`)                             |
 | `AGENT_SANDBOX_DOCKER_BIN`                 | Docker-CLI, standard `docker`                                                                |
 | `AGENT_SANDBOX_USER`                       | `uid:gid` i containeren, standard orkestratorens egen (`0:0` med rootless Docker)            |
 | `AGENT_SANDBOX_PIDS_LIMIT`                 | PID-grense per container, standard 1024                                                      |
 | `AGENT_COMMIT_NAME` / `AGENT_COMMIT_EMAIL` | Identitet for orkestratorens commit, standard `nokto-agent` / `nokto-agent@noreply.invalid`  |
+| `AGENT_STEP_RETRIES`                       | Nye forsøk for planlegging, validering, gjennomgang og sekundær kontroll, 0–5, standard 1    |
+| `AGENT_GITLEAKS`                           | `auto` (standard: brukes når installert), `required` eller `off`                             |
+| `AGENT_GITLEAKS_BIN`                       | gitleaks-binær, standard `gitleaks` fra `PATH`                                               |
 
 Kontroller hvilke leverandører, binærfiler og sandbox-komponenter som faktisk er tilgjengelige i miljøet:
 
@@ -190,6 +214,7 @@ Repoet er offentlig på GitHub. Innstillingen `"private": true` i `package.json`
 nokto-agent doctor
 nokto-agent doctor --base-branch main
 nokto-agent plan --task tasks/example.yaml
+nokto-agent plan --task tasks/example.yaml --unsafe-host
 nokto-agent dry-run --task tasks/example.yaml
 nokto-agent run --task tasks/example.yaml
 nokto-agent run --task tasks/example.yaml --allow-unprotected-base
@@ -198,25 +223,29 @@ nokto-agent status
 nokto-agent status --task-id <id>
 nokto-agent resume --task-id <id>
 nokto-agent cancel --task-id <id>
+nokto-agent publish --task-id <id>
 nokto-agent review --task <fil> --worktree <dir>
 nokto-agent verify --task <fil> --worktree <dir>
 ```
 
 Kommandoene brukes slik:
 
-| Kommando                      | Formål                                                                                                                                                                                           |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `doctor`                      | Kontrollerer hvilke leverandører, binærfiler og sandbox-komponenter som er tilgjengelige                                                                                                         |
-| `doctor --base-branch <gren>` | Sjekker også grenbeskyttelsen til basegrenen; gir exit-kode 1 når kravene ikke er oppfylt                                                                                                        |
-| `plan`                        | Oppretter en implementeringsplan uten filendringer                                                                                                                                               |
-| `dry-run`                     | Planlegger, validerer og oppretter worktree uten implementering eller pull request. Status lagres i `<stateDir>/dry-run` og overskriver aldri status for en ekte kjøring                         |
-| `run`                         | Kjører hele leveranseflyten. `--allow-unprotected-base` hopper over kravet til basegrenen og auditeres. `--unsafe-host` kjører implementerer og verifisering på verten uten sandbox og auditeres |
-| `status`                      | Viser alle lagrede oppgaver                                                                                                                                                                      |
-| `status --task-id <id>`       | Viser full historikk for én oppgave                                                                                                                                                              |
-| `resume`                      | Gjenopptar en avbrutt oppgave. Tar de samme flaggene som `run`                                                                                                                                   |
-| `cancel`                      | Kansellerer en pågående oppgave                                                                                                                                                                  |
-| `review`                      | Utfører en frittstående kodegjennomgang                                                                                                                                                          |
-| `verify`                      | Utfører en frittstående verifisering i sandboxen (`--unsafe-host`: på verten)                                                                                                                    |
+| Kommando                      | Formål                                                                                                                                                                   |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `doctor`                      | Kontrollerer hvilke leverandører, binærfiler, sandbox-komponenter og om gitleaks er tilgjengelige                                                                        |
+| `doctor --base-branch <gren>` | Sjekker også grenbeskyttelsen til basegrenen; gir exit-kode 1 når kravene ikke er oppfylt                                                                                |
+| `plan`                        | Oppretter en implementeringsplan i sandboxen uten filendringer                                                                                                           |
+| `dry-run`                     | Planlegger, validerer og oppretter worktree uten implementering eller pull request. Status lagres i `<stateDir>/dry-run` og overskriver aldri status for en ekte kjøring |
+| `run`                         | Kjører hele leveranseflyten. `--allow-unprotected-base` hopper over kravet til basegrenen og auditeres                                                                   |
+| `status`                      | Viser alle lagrede oppgaver                                                                                                                                              |
+| `status --task-id <id>`       | Viser full historikk for én oppgave, med feiltype, `resumable` og modellbruk                                                                                             |
+| `resume`                      | Fortsetter en avbrutt oppgave, eller en feilet oppgave med feiltype som kan gjenopptas, fra lagret steg. Tar de samme flaggene som `run`                                 |
+| `cancel`                      | Kansellerer en oppgave. Et steg som kjører, stopper innen omtrent ett sekund; en feilet oppgave som kunne vært gjenopptatt, blir endelig                                 |
+| `publish`                     | Oppretter pull request for en fullført oppgave der PR-opprettelsen feilet (`pr_creation_skipped`), med samme vakter som `run`                                            |
+| `review`                      | Utfører en frittstående kodegjennomgang i sandboxen                                                                                                                      |
+| `verify`                      | Utfører en frittstående verifisering i sandboxen                                                                                                                         |
+
+`plan`, `dry-run`, `run`, `resume`, `review` og `verify` tar `--unsafe-host`: agentene og verifiseringen kjører da på verten uten sandbox, og det auditeres som `sandbox_disabled`.
 
 Kjør CLI direkte fra kildekoden under utvikling:
 
@@ -226,7 +255,7 @@ pnpm run cli -- <kommando>
 
 ## MCP-server
 
-Følgende sju operasjoner eksponeres som MCP-verktøy over stdio:
+Følgende åtte operasjoner eksponeres som MCP-verktøy over stdio:
 
 ```text
 agent_doctor
@@ -236,9 +265,10 @@ agent_review_task
 agent_get_status
 agent_resume_task
 agent_cancel_task
+agent_publish_task
 ```
 
-`agent_run_task` og `agent_resume_task` tar `allowUnprotectedBase` og `unsafeHost`, og `agent_doctor` tar `baseBranch`, med samme betydning som CLI-flaggene. `agent_doctor` returnerer `{ providers, sandbox }`.
+`agent_run_task` og `agent_resume_task` tar `allowUnprotectedBase` og `unsafeHost`, `agent_plan_task` og `agent_review_task` tar `unsafeHost`, `agent_publish_task` tar `allowUnprotectedBase`, og `agent_doctor` tar `baseBranch`, med samme betydning som CLI-flaggene. `agent_doctor` returnerer `{ providers, sandbox, gitleaks }`.
 
 Start den bygde MCP-serveren med:
 
@@ -267,7 +297,8 @@ Se `tasks/example.yaml` for et komplett eksempel.
 | `acceptanceCriteria`                   | Krav implementeringsplanen, gjennomgangen og resultatet vurderes mot                            |
 | `testRequirements.commands`            | Kommandoer som kjøres gjennom allowlisten under verifisering                                    |
 | `constraints.maxRetries`               | Maksimalt antall korrigeringsforsøk                                                             |
-| `constraints.timeoutMinutes`           | Brukes i dag kun som timeout per verifiseringskommando (minst 60 s)                             |
+| `constraints.timeoutMinutes`           | Frist for hver kjøring, fra start eller resume til pull request (standard 30)                   |
+| `constraints.maxCostUsd`               | Budsjett for oppgavens rapporterte modellkostnad; valgfritt                                     |
 | `constraints.allowedImplementers`      | Implementeringsagenter som kan brukes                                                           |
 | `constraints.reviewers`                | Gjennomgangsleverandører i prioritert rekkefølge (`claude`, `gemini`)                           |
 | `constraints.secondaryReviewers`       | Leverandører for sekundær kontroll i prioritert rekkefølge (`codex`, `gemini`)                  |
@@ -297,19 +328,19 @@ Kjør hele kontrollkjeden samlet:
 pnpm run lint && pnpm run format:check && pnpm run typecheck && pnpm run test && pnpm run build
 ```
 
-Testsuiten har 400 tester i 34 filer: 378 består, 5 er forventede feil som dokumenterer kjente hull (`it.fails`), og 17 hoppes over fordi de krever ekte leverandør-binærfiler, betalte kall eller Docker.
+Testsuiten har 495 tester i 38 filer: 468 består, og 27 hoppes over fordi de krever ekte leverandør-binærfiler, Docker, en ekte gitleaks-binær eller betalte kall.
 
 Testene for worktree-isolasjon og verifisering bruker ekte Git-repositorier i midlertidige kataloger, ikke mocks.
 
-Provider-adapterne testes med mocket prosesskjøring. Den ordinære testsuiten utfører derfor ingen betalte API-kall.
+Provider-adapterne testes med mocket prosesskjøring, og Gemini-adapteren med mocket SDK. Den ordinære testsuiten utfører derfor ingen betalte API-kall. gitleaks-laget testes med en falsk binær; med `NOKTO_GITLEAKS_TEST_BIN` satt til en ekte gitleaks kjører de samme testene også mot den (CI-jobben `security` laster ned 8.28.0 og kontrollerer SHA-256).
 
-En reell integrasjonstest mot `claude -p` finnes bak eksplisitt aktivering:
+En reell integrasjonstest mot `claude -p` med JSON-skjema finnes bak eksplisitt aktivering. Den koster penger og kjøres aldri i CI:
 
 ```bash
 RUN_LIVE_PROVIDER_TESTS=1
 ```
 
-CLI-kontrakttesten kjører orkestratorens eksakte argv mot installerte `claude`- og `codex`-binærfiler. Den gjør ingen betalte kall: Claude pekes mot en lokal stub-server, og Codex stopper ved autentisering. Argumentfeil får testen til å feile.
+CLI-kontrakttesten kjører orkestratorens eksakte argv mot installerte `claude`- og `codex`-binærfiler, med prompten på stdin. Den gjør ingen betalte kall: Claude pekes mot en lokal stub-server, og Codex stopper ved autentisering. Argumentfeil får testen til å feile. Stubben kontrollerer også at prompten kommer fra stdin, og at `--json-schema` havner uendret i API-forespørselen (claude 2.1.352 sender det som input-skjema for verktøyet `StructuredOutput`). Codex kjøres med `--output-schema` for plan- og gjennomgangsskjemaet.
 
 ```bash
 NOKTO_CLI_CONTRACT=1 pnpm exec vitest run tests/contract
@@ -317,7 +348,7 @@ NOKTO_CLI_CONTRACT=1 pnpm exec vitest run tests/contract
 
 Testede versjoner er låst i `src/providers/cliVersions.ts` (claude 2.1.352, codex 0.179.0). `doctor` advarer når installert versjon avviker. `sandbox/Dockerfile` installerer de samme versjonene; `tests/sandbox/dockerfile.test.ts` kontrollerer det.
 
-Akseptansetestene for sandboxen kjører mot ekte Docker: legitimasjon fra verten er usynlig, verter og porter som ikke står på listen avvises, en tillatt vert nås bare gjennom proxyen, `AWS_*`, `DATABASE_URL` og `*_API_KEY` finnes ikke, Git kan verken committe eller pushe, og bare worktreet er skrivbart:
+Akseptansetestene for sandboxen kjører mot ekte Docker: legitimasjon fra verten er usynlig, verter og porter som ikke står på listen avvises, en tillatt vert nås bare gjennom proxyen, `AWS_*`, `DATABASE_URL` og `*_API_KEY` finnes ikke, Git kan verken committe eller pushe, bare worktreet er skrivbart, et skrivebeskyttet kall (planlegging, gjennomgang) kan ikke skrive i worktreet eller repo-roten, input over 128 KiB når agenten på stdin, og kansellering fjerner containeren:
 
 ```bash
 docker build -t nokto-agent-sandbox:latest sandbox/
@@ -328,37 +359,39 @@ NOKTO_SANDBOX_DOCKER=1 pnpm exec vitest run tests/sandbox
 
 Observert direkte ved å kjøre kommandoene mot dette repoet:
 
-| Kontroll                                         | Resultat                                                      |
-| ------------------------------------------------ | ------------------------------------------------------------- |
-| `pnpm run lint`                                  | Ren (ESLint)                                                  |
-| `pnpm run format:check`                          | Ren (Prettier)                                                |
-| `pnpm run typecheck`                             | Ren (`tsc --noEmit`)                                          |
-| `pnpm run test`                                  | 378 bestått, 5 forventede feil, 17 hoppet over (34 testfiler) |
-| CLI-kontrakttest (claude 2.1.352, codex 0.179.0) | 8 bestått                                                     |
-| Sandbox-akseptanse (Docker 29.9.3)               | 8 bestått                                                     |
-| `pnpm run build`                                 | Fullfører                                                     |
-| `pnpm audit --prod --audit-level=high`           | Ingen kjente sårbarheter (se [SECURITY.md](SECURITY.md))      |
+| Kontroll                                         | Resultat                                                 |
+| ------------------------------------------------ | -------------------------------------------------------- |
+| `pnpm run lint`                                  | Ren (ESLint)                                             |
+| `pnpm run format:check`                          | Ren (Prettier)                                           |
+| `pnpm run typecheck`                             | Ren (`tsc --noEmit`)                                     |
+| `pnpm run test`                                  | 468 bestått, 27 hoppet over (38 testfiler)               |
+| CLI-kontrakttest (claude 2.1.352, codex 0.179.0) | 11 bestått                                               |
+| Sandbox-tester med Docker 29.9.3                 | 38 bestått (6 filer, 11 mot ekte Docker)                 |
+| gitleaks-tester mot gitleaks 8.28.0              | 21 bestått                                               |
+| `pnpm run build`                                 | Fullfører                                                |
+| `pnpm audit --prod --audit-level=high`           | Ingen kjente sårbarheter (se [SECURITY.md](SECURITY.md)) |
 
 CI (`.github/workflows/ci.yml`) kjører fire jobber på hver push til `main` og
 hver pull request: `validate` (lint, formattering, typecheck, test, bygg),
 `cli-contract` (installerer låste `claude`- og `codex`-versjoner og kjører
 CLI-kontrakttesten), `sandbox` (bygger `sandbox/Dockerfile`, starter begge
 CLI-ene under containerbegrensningene og kjører akseptansetestene for
-sandboxen) og `security` (`pnpm audit --prod --audit-level=high`, deretter
-hemmelighetsskanning med `gitleaks`).
+sandboxen) og `security` (`pnpm audit --prod --audit-level=high`,
+gitleaks-testene mot en låst gitleaks-versjon, deretter hemmelighetsskanning
+med `gitleaks`).
 
 ## Kostnadskontroll
 
-Hvert kall til `claude -p` og `codex exec` er et reelt kall som kan medføre kostnader.
+Hvert kall til `claude -p`, `codex exec` og Gemini-API-et er et reelt kall som kan medføre kostnader.
 
 Følgende innstillinger begrenser ressursbruk:
 
-- `AGENT_CLAUDE_MAX_BUDGET_USD` sendes til `claude --max-budget-usd` og begrenser hvert Claude-kall. Totalkostnaden for en oppgave begrenses ikke.
-- `constraints.maxRetries` begrenser antall implementeringsforsøk.
+- `constraints.maxCostUsd` er budsjettet for oppgaven. Før hvert modellkall sjekker orkestratoren rapportert kostnad så langt, og stopper oppgaven som `budget_exceeded` når budsjettet er brukt opp. Hvert Claude-kall får `--max-budget-usd` satt til det minste av `AGENT_CLAUDE_MAX_BUDGET_USD` og det som er igjen av budsjettet.
+- `constraints.timeoutMinutes` er fristen for hver kjøring (start eller resume). Hvert leverandørkall og hver verifiseringskommando får høyst gjenstående tid, og kallet som kjører, stoppes når fristen passeres (`deadline_exceeded`, kan gjenopptas).
+- `constraints.maxRetries` begrenser antall implementeringsforsøk, og `AGENT_STEP_RETRIES` antall nye forsøk på hvert modellsteg.
 - `AGENT_CLAUDE_TIMEOUT_SEC` (standard 900), `AGENT_CODEX_TIMEOUT_SEC` (standard 1800) og `AGENT_GEMINI_TIMEOUT_SEC` (standard 600) begrenser hvert leverandørkall.
-- `constraints.timeoutMinutes` brukes i dag kun som timeout per verifiseringskommando (minst 60 sekunder). Total kjøretid for en oppgave håndheves ikke.
 
-Claude CLI rapporterer `total_cost_usd`. Orkestratoren leser verdien, men lagrer den ennå ikke i oppgavestatus eller auditlogg. Kostnad for Codex og Gemini måles ikke.
+Bruken lagres i oppgavestatus (`usage`: kostnad, kall, kall uten pris, input- og output-tokens) og i auditloggen (`provider_call`). Bare Claude rapporterer kostnad (`total_cost_usd`). Codex og Gemini rapporterer tokens, men ikke pris, så kallene deres telles i `unpricedCalls` og dekkes ikke av `maxCostUsd`. Et kall som stoppes av timeout, frist eller kansellering, rapporterer ingenting, så kostnaden registreres ikke.
 
 ## Drift
 
