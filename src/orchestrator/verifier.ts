@@ -1,4 +1,5 @@
 import type { Runner } from '../sandbox/runner.js';
+import type { TaskRun } from './modelCall.js';
 import type { OrchestratorConfig } from '../config.js';
 import type { TaskContract, VerifyCommandResult, VerifyResult } from '../types.js';
 
@@ -48,17 +49,31 @@ export function tokenizeCommand(command: string): string[] {
  * (samme isolasjon som implementereren) eller, med --unsafe-host, på verten med et
  * allowlist-miljø og tom HOME. Kjøres i worktreet, ikke i hovedarbeidskopien, slik at en
  * feilende test aldri kan påvirke reposet utenfor den isolerte grenen.
+ *
+ * Med `run` (en oppgave) får hver kommando høyst gjenstående tid til oppgavens frist, og
+ * kansellering stopper kommandoen som kjører. Da kastes TaskCancelledError eller
+ * DeadlineExceededError i stedet for et resultat. Uten `run` (CLI `verify`) får hver
+ * kommando `timeoutMinutes`.
  */
+function isStopError(err: unknown): boolean {
+  return (
+    err instanceof Error &&
+    ['TaskCancelledError', 'DeadlineExceededError', 'BudgetExceededError'].includes(err.name)
+  );
+}
+
 export async function runVerify(
   _config: OrchestratorConfig,
   contract: TaskContract,
   worktreePath: string,
-  runner: Runner
+  runner: Runner,
+  run?: TaskRun
 ): Promise<VerifyResult> {
   const commands: VerifyCommandResult[] = [];
-  const perCommandTimeoutMs = Math.max(60_000, contract.constraints.timeoutMinutes * 60_000);
+  const perCommandTimeoutMs = contract.constraints.timeoutMinutes * 60_000;
 
   for (const command of contract.testRequirements.commands) {
+    run?.checkStopped();
     const argv = tokenizeCommand(command);
     if (argv.length === 0) {
       commands.push({
@@ -79,8 +94,10 @@ export async function runVerify(
         purpose: 'verify',
         argv,
         cwd: worktreePath,
-        timeoutMs: perCommandTimeoutMs,
+        timeoutMs: Math.min(perCommandTimeoutMs, run?.remainingMs() ?? perCommandTimeoutMs),
+        ...(run !== undefined ? { signal: run.signal } : {}),
       });
+      if (res.aborted === true) run?.checkStopped();
       commands.push({
         command,
         exitCode: res.exitCode ?? -1,
@@ -90,6 +107,7 @@ export async function runVerify(
         passed: res.ok,
       });
     } catch (err) {
+      if (isStopError(err)) throw err;
       commands.push({
         command,
         exitCode: -1,

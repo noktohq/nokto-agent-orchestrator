@@ -7,10 +7,13 @@ import type { TaskContract } from '../../src/types.js';
 
 vi.mock('../../src/orchestrator/planner.js', () => ({ planTask: vi.fn() }));
 vi.mock('../../src/orchestrator/validator.js', () => ({ validatePlan: vi.fn() }));
-vi.mock('../../src/orchestrator/worktree.js', () => ({
+vi.mock('../../src/orchestrator/worktree.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/orchestrator/worktree.js')>()),
   createWorktree: vi.fn(),
   removeWorktree: vi.fn(),
   deleteLocalBranch: vi.fn(),
+  attachWorktree: vi.fn(),
+  worktreeHead: vi.fn(),
 }));
 vi.mock('../../src/orchestrator/implementer.js', () => ({ implementTask: vi.fn() }));
 vi.mock('../../src/orchestrator/reviewer.js', async (importOriginal) => ({
@@ -172,7 +175,7 @@ describe('runTask (pipeline, med mockede agent-leverandører)', () => {
     vi.mocked(needsSecondaryReview).mockReturnValue(false);
     vi.mocked(reviewCode).mockResolvedValue(okReview);
     vi.mocked(runVerify).mockResolvedValue(okVerify);
-    vi.mocked(assertBranchFreeOfSecrets).mockResolvedValue(undefined);
+    vi.mocked(assertBranchFreeOfSecrets).mockResolvedValue({ gitleaks: 'clean' });
     vi.mocked(assertDiffWithinScope).mockResolvedValue({
       baseSha: 'a'.repeat(40),
       headSha: 'b'.repeat(40),
@@ -777,7 +780,10 @@ describe('runTask (pipeline, med mockede agent-leverandører)', () => {
         { unsafeHost: false },
         expect.anything()
       );
-      expect(vi.mocked(implementTask).mock.calls[0]?.[4]).toBe(fakeRunner);
+      // Alle modellroller kjører i samme runner: planlegger, implementerer og gjennomgang.
+      expect(vi.mocked(planTask).mock.calls[0]?.[0].runner).toBe(fakeRunner);
+      expect(vi.mocked(implementTask).mock.calls[0]?.[0].runner).toBe(fakeRunner);
+      expect(vi.mocked(reviewCode).mock.calls[0]?.[0].runner).toBe(fakeRunner);
       expect(vi.mocked(runVerify).mock.calls[0]?.[3]).toBe(fakeRunner);
       expect(fakeRunner.close).toHaveBeenCalledTimes(1);
     });
@@ -800,10 +806,13 @@ describe('runTask (pipeline, med mockede agent-leverandører)', () => {
       expect(store.exists('pipeline-test')).toBe(false);
     });
 
-    it('dry-run åpner ingen sandbox', async () => {
+    it('dry-run åpner sandboxen for planleggeren, implementerer aldri, og lukker den', async () => {
       const store = new TaskStore(config.stateDir);
       await runTask({ config, store }, contract(), { dryRun: true });
-      expect(openRunner).not.toHaveBeenCalled();
+      expect(openRunner).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(planTask).mock.calls[0]?.[0].runner).toBe(fakeRunner);
+      expect(implementTask).not.toHaveBeenCalled();
+      expect(fakeRunner.close).toHaveBeenCalledTimes(1);
     });
 
     it('sandboxen lukkes også når oppgaven feiler', async () => {

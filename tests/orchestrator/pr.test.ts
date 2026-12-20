@@ -33,6 +33,13 @@ vi.mock('../../src/security/gitIntegrity.js', async (importOriginal) => ({
   assertGitConfigUnchanged: (...args: unknown[]) => assertGitConfigUnchangedMock(...args),
 }));
 
+// gitleaks-laget testes i tests/security/gitleaks.test.ts. Her kjører det ikke, så
+// exec-mocken bare ser git-kallene.
+vi.mock('../../src/security/gitleaks.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/security/gitleaks.js')>()),
+  scanTextWithGitleaks: () => Promise.resolve({ status: 'skipped', ruleIds: [], detail: 'mocket' }),
+}));
+
 const resolvePushPolicyMock = vi.fn();
 vi.mock('../../src/security/pushPolicy.js', () => ({
   resolvePushPolicy: (...args: unknown[]) => resolvePushPolicyMock(...args),

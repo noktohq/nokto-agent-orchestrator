@@ -1,31 +1,25 @@
-import { runCodex } from '../providers/codex.js';
-import { runGemini } from '../providers/gemini.js';
-import { runDoctor } from '../providers/detect.js';
-import {
-  diffAgainstBase,
-  parseReviewResult,
-  pickReviewer,
-  rejectedReview,
-  rejectUnreviewableDiff,
-  REVIEW_JSON_SCHEMA_HINT,
-  ReviewDiffError,
-} from './reviewer.js';
-import type { OrchestratorConfig } from '../config.js';
+import { availableProviders } from '../providers/registry.js';
+import { pickReviewer, REVIEW_JSON_SCHEMA_HINT, runReview } from './reviewer.js';
+import type { CallContext } from './modelCall.js';
 import type { ProviderName, ReviewResult, TaskContract, TaskPlan } from '../types.js';
 
 /**
- * Avgjør om en sekundær kontrollagent (Codex/Gemini) skal brukes (steg 6):
- *  - Claude var implementerende agent. Primærgjennomgangen kan da ha vært Claude selv,
- *    og en annen leverandør skal se diffen før PR. Er sekundærgjennomgangen ikke
- *    tilgjengelig, stopper pipelinen oppgaven når `requireIndependentReview` er på.
- *  - Primærgjennomgangen fant "major"-funn. Forsøket feiler uansett (major blokkerer),
- *    men en andre vurdering gir implementereren bedre tilbakemelding til neste forsøk.
+ * Avgjør om sekundær kontroll skal kjøres (steg 6). Ingen leverandørnavn her: regelen
+ * følger kontrakten.
+ *
+ * - Implementereren står også i listen over primære gjennomgåere. Primærgjennomgangen kan
+ *   da ha vært implementereren selv, og en annen leverandør skal se diffen før PR. Er
+ *   sekundær kontroll ikke tilgjengelig, stopper pipelinen oppgaven når
+ *   `requireIndependentReview` er på.
+ * - Primærgjennomgangen fant "major"-funn. Forsøket feiler uansett (major blokkerer), men en
+ *   andre vurdering gir implementereren bedre tilbakemelding til neste forsøk.
  */
 export function needsSecondaryReview(
+  contract: TaskContract,
   implementer: ProviderName,
   primaryReview: ReviewResult
 ): boolean {
-  if (implementer === 'claude') return true;
+  if ((contract.constraints.reviewers as readonly string[]).includes(implementer)) return true;
   return primaryReview.findings.some((f) => f.severity === 'major');
 }
 
@@ -56,65 +50,30 @@ function buildSecondaryReviewPrompt(contract: TaskContract, plan: TaskPlan, diff
 }
 
 /**
- * Sekundær kontrollagent — steg 6 i arbeidsflyten. Leverandøren velges fra
- * contract.constraints.secondaryReviewers i prioritert rekkefølge (standard:
- * Codex, deretter Gemini når Codex-CLI-en ikke er installert). Begge er reelt
- * lesende: Codex kjøres alltid med sandbox "read-only", og Gemini kalles via
- * API og mottar KUN diff-teksten — sekundærgjennomgangen skal aldri kunne
- * endre filer. Returnerer null (ikke en falsk "approved") dersom ingen av de
- * tillatte leverandørene er tilgjengelig — kalleren må håndtere det eksplisitt
- * i stedet for å anta suksess.
+ * Sekundær kontroll, steg 6. Leverandøren velges fra contract.constraints.secondaryReviewers
+ * i prioritert rekkefølge. CLI-ene kjører i runneren med worktreet skrivebeskyttet, Gemini
+ * får bare teksten. Returnerer null (ikke en falsk godkjenning) når ingen av de tillatte
+ * leverandørene er tilgjengelig. Et kall som feiler, kaster (se runReview).
  */
 export async function secondaryReviewCode(
-  config: OrchestratorConfig,
+  ctx: CallContext,
   contract: TaskContract,
   plan: TaskPlan,
   worktreePath: string,
   baseSha?: string,
   headSha = 'HEAD'
 ): Promise<ReviewResult | null> {
-  const doctor = await runDoctor(config);
-  const available = new Set(doctor.filter((d) => d.available).map((d) => d.provider));
+  const available = await availableProviders(ctx.config, ctx.runner);
   const reviewer = pickReviewer(contract.constraints.secondaryReviewers, available);
   if (!reviewer) return null;
-
-  let diff: string;
-  try {
-    diff = await diffAgainstBase(config, worktreePath, contract.git.baseBranch, baseSha, headSha);
-  } catch (err) {
-    if (!(err instanceof ReviewDiffError)) throw err;
-    return rejectedReview(reviewer, err.message);
-  }
-  const unreviewable = rejectUnreviewableDiff(reviewer, diff);
-  if (unreviewable) return unreviewable;
-
-  const prompt = buildSecondaryReviewPrompt(contract, plan, diff);
-
-  if (reviewer === 'gemini') {
-    const outcome = await runGemini(prompt, config, { jsonOutput: true });
-    if (!outcome.ok) {
-      return rejectedReview(
-        'gemini',
-        `Sekundær Gemini-gjennomgang feilet: ${outcome.stderrTail || 'ukjent feil'}`,
-        outcome.resultText
-      );
-    }
-    return parseReviewResult('gemini', outcome.resultText);
-  }
-
-  const res = await runCodex(prompt, config, {
-    cwd: worktreePath,
-    repoRoot: config.repoRoot,
-    sandboxOverride: 'read-only',
-  });
-
-  if (!res.ok) {
-    return rejectedReview(
-      'codex',
-      `Sekundær Codex-gjennomgang feilet: ${res.stderrTail || 'ukjent feil'}`,
-      res.finalMessage || res.stdoutTail
-    );
-  }
-
-  return parseReviewResult('codex', res.finalMessage || res.stdoutTail);
+  return runReview(
+    ctx,
+    'secondary_review',
+    reviewer,
+    contract,
+    worktreePath,
+    (diff) => buildSecondaryReviewPrompt(contract, plan, diff),
+    baseSha,
+    headSha
+  );
 }

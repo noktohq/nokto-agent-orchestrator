@@ -190,7 +190,43 @@ export interface VerifyResult {
   commands: VerifyCommandResult[];
 }
 
+/**
+ * Hvorfor et forsøk eller en oppgave stoppet (P1-3). Styrer om forsøket teller, om steget
+ * prøves på nytt, og om oppgaven kan gjenopptas:
+ *
+ * - `impl_failed`, `review_rejected`, `verify_failed`: forsøket teller, og neste forsøk får
+ *   tilbakemelding.
+ * - `provider_unavailable`, `provider_error`, `infra`, `deadline_exceeded`: oppgaven stopper
+ *   med forsøket uavsluttet. `resume` fortsetter fra lagret steg. Teller ikke.
+ * - `interrupted`: forsøket ble avbrutt før commit (krasj eller stopp). Teller ikke.
+ * - `policy_violation`, `budget_exceeded`, `cancelled`, `plan_rejected`: endelig.
+ */
+export const failureKindSchema = z.enum([
+  'provider_unavailable',
+  'provider_error',
+  'impl_failed',
+  'review_rejected',
+  'verify_failed',
+  'policy_violation',
+  'infra',
+  'budget_exceeded',
+  'deadline_exceeded',
+  'cancelled',
+  'plan_rejected',
+  'interrupted',
+]);
+export type FailureKind = z.infer<typeof failureKindSchema>;
+
+/**
+ * Hvor langt et forsøk kom. Lagres etter hvert steg, så `resume` fortsetter derfra:
+ * `worktree` (opprettet), `committed` (implementert og committet), `reviewed` (gjennomgang
+ * og eventuell sekundær kontroll bestått), `verified` (verifisering bestått).
+ */
+export const attemptStepSchema = z.enum(['worktree', 'committed', 'reviewed', 'verified']);
+export type AttemptStep = z.infer<typeof attemptStepSchema>;
+
 export interface TaskAttempt {
+  /** Løpenummer. Brukes i gren- og worktree-navn. Forsøk som ikke teller, har også et nummer. */
   attempt: number;
   startedAt: string;
   finishedAt: string | null;
@@ -202,6 +238,30 @@ export interface TaskAttempt {
   secondaryReview: ReviewResult | null;
   verify: VerifyResult | null;
   failureReason: string | null;
+  failureKind?: FailureKind | null;
+  step?: AttemptStep;
+  /** Commiten orkestratoren laget av implementeringen. `resume` krever at grenen står her. */
+  headSha?: string;
+  implementer?: 'claude' | 'codex';
+}
+
+/**
+ * Samlet bruk for oppgaven, på tvers av kjøringer og `resume`. `costUsd` er summen av
+ * kostnaden leverandørene oppga. Kall uten oppgitt kostnad (Codex, Gemini) telles i
+ * `unpricedCalls` og inngår ikke i budsjettet.
+ */
+export interface TaskUsage {
+  costUsd: number;
+  calls: number;
+  unpricedCalls: number;
+  inputTokens: number;
+  outputTokens: number;
+}
+
+export interface TaskFailure {
+  kind: FailureKind;
+  reason: string;
+  at: string;
 }
 
 export interface TaskState {
@@ -222,6 +282,11 @@ export interface TaskState {
     baseSha?: string;
     gitConfigDigest?: string;
   };
+  /** Den godkjente planen. Gjenbrukes ved `resume`. */
+  approvedPlan?: { plan: TaskPlan; validation: { approved: boolean; reasons: string[] } };
+  usage?: TaskUsage;
+  /** Hvorfor oppgaven stoppet. Settes når fasen blir `failed` eller `cancelled`. */
+  failure?: TaskFailure | null;
 }
 
 /**
@@ -259,6 +324,20 @@ const storedAttemptSchema = z.looseObject({
   secondaryReview: storedReviewSchema.nullable(),
   verify: z.looseObject({ passed: z.boolean(), commands: z.array(z.unknown()) }).nullable(),
   failureReason: z.string().nullable(),
+  failureKind: failureKindSchema.nullable().optional(),
+  step: attemptStepSchema.optional(),
+  headSha: z
+    .string()
+    .regex(/^[0-9a-f]{40}$/)
+    .optional(),
+  implementer: z.enum(['claude', 'codex']).optional(),
+});
+
+const storedPlanSchema = z.looseObject({
+  summary: z.string(),
+  steps: z.array(z.unknown()),
+  risks: z.array(z.unknown()),
+  filesExpectedToChange: z.array(z.unknown()),
 });
 
 export const taskStateSchema = z.looseObject({
@@ -273,6 +352,25 @@ export const taskStateSchema = z.looseObject({
   security: z
     .looseObject({ baseSha: z.string().optional(), gitConfigDigest: z.string().optional() })
     .optional(),
+  approvedPlan: z
+    .looseObject({
+      plan: storedPlanSchema,
+      validation: z.looseObject({ approved: z.boolean(), reasons: z.array(z.unknown()) }),
+    })
+    .optional(),
+  usage: z
+    .looseObject({
+      costUsd: z.number().nonnegative(),
+      calls: z.number().int().nonnegative(),
+      unpricedCalls: z.number().int().nonnegative(),
+      inputTokens: z.number().nonnegative(),
+      outputTokens: z.number().nonnegative(),
+    })
+    .optional(),
+  failure: z
+    .looseObject({ kind: failureKindSchema, reason: z.string(), at: z.string() })
+    .nullable()
+    .optional(),
 });
 
 export interface ProviderInvocationResult {
@@ -282,6 +380,8 @@ export interface ProviderInvocationResult {
   stderr: string;
   durationMs: number;
   timedOut: boolean;
+  /** Kommandoen ble avbrutt via AbortSignal (kansellering eller tidsfrist). */
+  aborted?: boolean;
   /** Satt av runCommand når stdout ble kuttet ved fangstgrensen (MAX_CAPTURE_BYTES). */
   stdoutTruncated?: boolean;
   stderrTruncated?: boolean;

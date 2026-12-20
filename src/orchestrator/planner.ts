@@ -1,20 +1,23 @@
-import { runClaude } from '../providers/claude.js';
-import type { OrchestratorConfig } from '../config.js';
+import { callStructured, type CallContext } from './modelCall.js';
+import { PLAN_JSON_SCHEMA, planSchema } from './schemas.js';
+import { parseStructured, StructuredOutputError } from '../providers/provider.js';
 import type { TaskContract, TaskPlan } from '../types.js';
 
-const PLAN_JSON_SCHEMA_HINT = `Svar KUN med gyldig JSON på nøyaktig denne formen, ingen annen tekst:
-{
-  "summary": "kort beskrivelse av løsningen",
-  "steps": [{"order": 1, "description": "...", "files": ["relative/sti.ts"]}],
-  "risks": ["kjente risikoer eller antakelser"],
-  "filesExpectedToChange": ["relative/sti.ts"]
-}`;
+/** Leverandøren som planlegger og validerer. Bare Claude er tatt i bruk til dette. */
+export const PLANNER_PROVIDER = 'claude' as const;
 
-export class PlanParseError extends Error {}
+/** Planen fulgte ikke skjemaet. */
+export class PlanParseError extends StructuredOutputError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'PlanParseError';
+  }
+}
 
 function buildPlanPrompt(contract: TaskContract): string {
   return [
     `Du er planleggingsagenten i et multi-agent-system. Lag en implementeringsplan for denne oppgaven.`,
+    `Du har bare lesetilgang til repoet i arbeidskatalogen.`,
     ``,
     `Tittel: ${contract.title}`,
     `Mål: ${contract.goal}`,
@@ -38,60 +41,40 @@ function buildPlanPrompt(contract: TaskContract): string {
     `utenfor scope. CI-, agent-, IDE- og hook-konfigurasjon (.github/, .gitlab-ci.yml,`,
     `CLAUDE.md, AGENTS.md, .claude/, .vscode/ o.l.) og hemmelighetsfiler kan aldri endres.`,
     ``,
-    PLAN_JSON_SCHEMA_HINT,
+    `Svar med JSON etter skjemaet: summary (kort beskrivelse av løsningen), steps (order,`,
+    `description, files), risks (kjente risikoer eller antakelser) og filesExpectedToChange`,
+    `(relative stier). Ingen annen tekst.`,
   ]
     .filter(Boolean)
     .join('\n');
 }
 
-/** Claude planlegger — steg 1 i arbeidsflyten. Kjøres med permission-mode "plan" (ingen filendringer). */
-export async function planTask(
-  config: OrchestratorConfig,
-  contract: TaskContract
-): Promise<TaskPlan> {
-  const outcome = await runClaude(buildPlanPrompt(contract), config, {
-    cwd: config.repoRoot,
-    repoRoot: config.repoRoot,
-    permissionMode: 'plan',
-  });
-
-  if (!outcome.ok) {
-    throw new PlanParseError(
-      `Planleggingskall til Claude feilet: ${outcome.stderrTail || 'ukjent feil'} (timeout=${outcome.timedOut})`
-    );
-  }
-
-  return parsePlan(outcome.resultText);
+/**
+ * Planlegging, steg 1. Kjøres i runneren med repo-roten montert skrivebeskyttet, i
+ * plan-modus. Svaret valideres med zod (planSchema). Kaster ProviderUnavailableError,
+ * ProviderCallError eller StructuredOutputError; pipelinen avgjør om steget prøves på nytt.
+ */
+export async function planTask(ctx: CallContext, contract: TaskContract): Promise<TaskPlan> {
+  const { value } = await callStructured(
+    ctx,
+    PLANNER_PROVIDER,
+    {
+      role: 'plan',
+      prompt: buildPlanPrompt(contract),
+      cwd: ctx.config.repoRoot,
+      jsonSchema: PLAN_JSON_SCHEMA,
+    },
+    planSchema
+  );
+  return value;
 }
 
+/** Tolker en plan fra tekst. Kaster PlanParseError når svaret ikke følger skjemaet. */
 export function parsePlan(resultText: string): TaskPlan {
-  const jsonMatch = /\{[\s\S]*\}/.exec(resultText);
-  if (!jsonMatch) {
-    throw new PlanParseError('Fant ingen JSON i planleggingsresultatet.');
-  }
-  let parsed: unknown;
   try {
-    parsed = JSON.parse(jsonMatch[0]);
+    return parseStructured(planSchema, { text: resultText, structured: undefined });
   } catch (err) {
-    throw new PlanParseError(`Ugyldig JSON i planleggingsresultat: ${String(err)}`);
+    if (err instanceof StructuredOutputError) throw new PlanParseError(err.message);
+    throw err;
   }
-
-  const p = parsed as Partial<TaskPlan>;
-  if (
-    typeof p.summary !== 'string' ||
-    !Array.isArray(p.steps) ||
-    !Array.isArray(p.risks) ||
-    !Array.isArray(p.filesExpectedToChange)
-  ) {
-    throw new PlanParseError(
-      'Planleggingsresultat mangler påkrevde felt (summary/steps/risks/filesExpectedToChange).'
-    );
-  }
-
-  return {
-    summary: p.summary,
-    steps: p.steps as TaskPlan['steps'],
-    risks: p.risks as string[],
-    filesExpectedToChange: p.filesExpectedToChange as string[],
-  };
 }

@@ -1,9 +1,14 @@
-import { z } from 'zod';
-import { runClaude } from '../providers/claude.js';
-import { runGemini } from '../providers/gemini.js';
-import { runDoctor } from '../providers/detect.js';
+import type { z } from 'zod';
 import { runCommand } from '../providers/exec.js';
+import {
+  parseStructured,
+  ProviderUnavailableError,
+  StructuredOutputError,
+} from '../providers/provider.js';
+import { availableProviders, pickProvider } from '../providers/registry.js';
 import { GIT_SAFETY_ARGS, inspectionGitEnv } from '../security/gitIntegrity.js';
+import { callStructured, type CallContext } from './modelCall.js';
+import { normalizeSeverity, REVIEW_JSON_SCHEMA, reviewSchema } from './schemas.js';
 import type { OrchestratorConfig } from '../config.js';
 import type {
   ProviderName,
@@ -90,11 +95,7 @@ export async function diffAgainstBase(
 }
 
 /** En gjennomgang som avviser med ett blocker-funn. Brukes for alt som ikke er et gyldig svar. */
-export function rejectedReview(
-  reviewer: Exclude<ProviderName, 'github'>,
-  summary: string,
-  raw = ''
-): ReviewResult {
+export function rejectedReview(reviewer: ReviewerName, summary: string, raw = ''): ReviewResult {
   return {
     reviewer,
     approved: false,
@@ -107,10 +108,7 @@ export function rejectedReview(
  * Sjekker diffen før den sendes til en gjennomgangsleverandør. Returnerer en avvisning
  * når diffen er tom eller større enn MAX_REVIEW_DIFF_CHARS, ellers null.
  */
-export function rejectUnreviewableDiff(
-  reviewer: Exclude<ProviderName, 'github'>,
-  diff: string
-): ReviewResult | null {
+export function rejectUnreviewableDiff(reviewer: ReviewerName, diff: string): ReviewResult | null {
   if (diff.trim() === '') {
     return rejectedReview(reviewer, 'Ingen endringer funnet i worktreet (tom diff).');
   }
@@ -151,148 +149,71 @@ function buildReviewPrompt(contract: TaskContract, plan: TaskPlan, diff: string)
 }
 
 /**
- * Velger første faktisk tilgjengelige gjennomgangsleverandør fra kontraktens
- * prioriterte liste (samme mønster som allowedImplementers i implementer.ts).
- * Returnerer null dersom ingen er tilgjengelig — kalleren må håndtere det
- * eksplisitt i stedet for å anta at en leverandør finnes.
+ * Velger første tilgjengelige leverandør fra kontraktens prioriterte liste. Returnerer null
+ * når ingen er tilgjengelig: kalleren må håndtere det eksplisitt.
  */
-export function pickReviewer<T extends ProviderName>(
+export function pickReviewer<T extends string>(
   allowed: readonly T[],
-  available: ReadonlySet<ProviderName>
+  available: ReadonlySet<string>
 ): T | null {
-  return allowed.find((r) => available.has(r)) ?? null;
+  return pickProvider(allowed, available);
 }
 
-const rawFindingSchema = z.object({
-  severity: z.string().min(1),
-  file: z.string().nullable().optional(),
-  summary: z.string().min(1),
-});
+export { normalizeSeverity };
 
-const rawReviewSchema = z.object({
-  approved: z.boolean(),
-  findings: z.array(rawFindingSchema),
-});
-
-const SEVERITY_ALIASES: Readonly<Record<string, ReviewFinding['severity']>> = {
-  blocker: 'blocker',
-  critical: 'blocker',
-  fatal: 'blocker',
-  severe: 'blocker',
-  major: 'major',
-  high: 'major',
-  error: 'major',
-  medium: 'major',
-  moderate: 'major',
-  minor: 'minor',
-  low: 'minor',
-  warning: 'minor',
-  info: 'info',
-  informational: 'info',
-  note: 'info',
-  nit: 'info',
-  suggestion: 'info',
-};
-
-/**
- * Normaliserer alvorlighetsgraden. Ukjente verdier blir `blocker`: et funn revieweren
- * ikke har klassifisert etter skjemaet, regnes ikke som trygt.
- */
-export function normalizeSeverity(raw: string): ReviewFinding['severity'] {
-  return SEVERITY_ALIASES[raw.trim().toLowerCase()] ?? 'blocker';
-}
-
-/** Kandidater for JSON-svaret: hele teksten, kodeblokker, og fra første `{` til siste `}`. */
-function jsonCandidates(text: string): string[] {
-  const trimmed = text.trim();
-  const out = [trimmed];
-  for (const m of trimmed.matchAll(/```(?:json)?\s*([\s\S]*?)```/g)) {
-    if (m[1] !== undefined) out.push(m[1].trim());
-  }
-  const first = trimmed.indexOf('{');
-  const last = trimmed.lastIndexOf('}');
-  if (first >= 0 && last > first) out.push(trimmed.slice(first, last + 1));
-  return out;
-}
-
-/**
- * Tolker svaret fra en gjennomgangsleverandør. Fail closed: svar uten gyldig JSON, med
- * feil form (zod) eller med funn som ikke er objekter, gir en avvisning med et
- * blocker-funn. Alvorlighetsgrader normaliseres (`critical` → `blocker`, `high` →
- * `major`, ukjent → `blocker`).
- */
-export function parseReviewResult(
-  reviewer: Exclude<ProviderName, 'github'>,
-  resultText: string
+/** ReviewResult fra et skjemavalidert svar. */
+function toReviewResult(
+  reviewer: ReviewerName,
+  value: z.infer<typeof reviewSchema>,
+  raw: string
 ): ReviewResult {
-  let shapeError: string | null = null;
-  for (const candidate of jsonCandidates(resultText)) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(candidate);
-    } catch {
-      continue;
-    }
-    const result = rawReviewSchema.safeParse(parsed);
-    if (!result.success) {
-      shapeError = result.error.issues
-        .slice(0, 3)
-        .map((i) => `${i.path.join('.') || '(rot)'}: ${i.message}`)
-        .join('; ');
-      continue;
-    }
-    return {
-      reviewer,
-      approved: result.data.approved,
-      findings: result.data.findings.map((f) => ({
-        severity: normalizeSeverity(f.severity),
-        file: f.file ?? null,
-        summary: f.summary,
-      })),
-      raw: resultText,
-    };
-  }
-  return rejectedReview(
-    reviewer,
-    shapeError !== null
-      ? `Gjennomgangsresultatet har feil form (${shapeError}).`
-      : 'Fant ingen gyldig JSON i gjennomgangsresultatet.',
-    resultText
-  );
+  return { reviewer, approved: value.approved, findings: value.findings, raw };
 }
 
 /**
- * Uavhengig kodegjennomgang av diffen produsert i worktreet — steg 5 i
- * arbeidsflyten. Gjennomgangsleverandøren velges fra
- * contract.constraints.reviewers i prioritert rekkefølge (standard: Claude,
- * deretter Gemini når Claude-CLI-en ikke er tilgjengelig). Begge er reelt
- * lesende: Claude kjøres med permission-mode "plan" (ingen filendringer), og
- * Gemini kalles via API og mottar KUN diff-teksten — den kan strukturelt sett
- * aldri røre filer. Gjennomgangen ser KUN på selve diffen — ikke
- * implementerings-agentens egen oppsummering — slik at den er reelt uavhengig.
+ * Tolker et gjennomgangssvar fra tekst. Fail closed: svar uten gyldig JSON eller med feil
+ * form gir en avvisning med et blocker-funn. Alvorlighetsgrader normaliseres (`critical` →
+ * `blocker`, `high` → `major`, ukjent → `blocker`).
  */
-export async function reviewCode(
-  config: OrchestratorConfig,
+export function parseReviewResult(reviewer: ReviewerName, resultText: string): ReviewResult {
+  try {
+    const value = parseStructured(reviewSchema, { text: resultText, structured: undefined });
+    return toReviewResult(reviewer, value, resultText);
+  } catch (err) {
+    if (!(err instanceof StructuredOutputError)) throw err;
+    return rejectedReview(reviewer, `Gjennomgangsresultatet: ${err.message}`, resultText);
+  }
+}
+
+export type ReviewerName = Exclude<ProviderName, 'github'>;
+
+/**
+ * Felles for primær og sekundær gjennomgang: henter diffen mellom de sjekkede commitene,
+ * avviser tom eller for stor diff, og kaller leverandøren i runneren med worktreet
+ * skrivebeskyttet (T9). Gemini får bare teksten. Svaret valideres med zod.
+ *
+ * Kaster ProviderUnavailableError, ProviderCallError og StructuredOutputError: et kall
+ * som feiler, er ikke en avvisning av koden, og pipelinen prøver steget på nytt.
+ */
+export async function runReview(
+  ctx: CallContext,
+  role: 'review' | 'secondary_review',
+  reviewer: ReviewerName,
   contract: TaskContract,
-  plan: TaskPlan,
   worktreePath: string,
+  buildPrompt: (diff: string) => string,
   baseSha?: string,
   headSha = 'HEAD'
 ): Promise<ReviewResult> {
-  const doctor = await runDoctor(config);
-  const available = new Set(doctor.filter((d) => d.available).map((d) => d.provider));
-  const reviewer = pickReviewer(contract.constraints.reviewers, available);
-
-  if (!reviewer) {
-    return rejectedReview(
-      contract.constraints.reviewers[0] ?? 'claude',
-      `Ingen av de tillatte gjennomgangsleverandørene (${contract.constraints.reviewers.join(', ')}) er tilgjengelig. Kjør "doctor" for detaljer.`
-    );
-  }
-
   let diff: string;
   try {
-    diff = await diffAgainstBase(config, worktreePath, contract.git.baseBranch, baseSha, headSha);
+    diff = await diffAgainstBase(
+      ctx.config,
+      worktreePath,
+      contract.git.baseBranch,
+      baseSha,
+      headSha
+    );
   } catch (err) {
     if (!(err instanceof ReviewDiffError)) throw err;
     return rejectedReview(reviewer, err.message);
@@ -300,35 +221,49 @@ export async function reviewCode(
   const unreviewable = rejectUnreviewableDiff(reviewer, diff);
   if (unreviewable) return unreviewable;
 
-  const prompt = buildReviewPrompt(contract, plan, diff);
+  const { value, response } = await callStructured(
+    ctx,
+    reviewer,
+    { role, prompt: buildPrompt(diff), cwd: worktreePath, jsonSchema: REVIEW_JSON_SCHEMA },
+    reviewSchema
+  );
+  const raw =
+    response.text.trim() !== '' ? response.text : JSON.stringify(response.structured ?? null);
+  return toReviewResult(reviewer, value, raw);
+}
 
-  if (reviewer === 'gemini') {
-    const outcome = await runGemini(prompt, config, { jsonOutput: true });
-    if (!outcome.ok) {
-      return rejectedReview(
-        'gemini',
-        `Kodegjennomgang (gemini) feilet: ${outcome.stderrTail || 'ukjent feil'}`,
-        outcome.resultText
-      );
-    }
-    return parseReviewResult('gemini', outcome.resultText);
-  }
-
-  const outcome = await runClaude(prompt, config, {
-    cwd: config.repoRoot,
-    repoRoot: config.repoRoot,
-    permissionMode: 'plan',
-  });
-
-  if (!outcome.ok) {
-    return rejectedReview(
-      'claude',
-      `Kodegjennomgang feilet: ${outcome.stderrTail || 'ukjent feil'}`,
-      outcome.resultText
+/**
+ * Uavhengig kodegjennomgang av diffen, steg 5. Leverandøren velges fra
+ * contract.constraints.reviewers i prioritert rekkefølge, blant dem som er tilgjengelige
+ * der de kjører (CLI-ene i runneren, Gemini via API). Gjennomgangen ser bare diffen, ikke
+ * implementererens egen oppsummering. Kaster ProviderUnavailableError når ingen av de
+ * tillatte leverandørene finnes.
+ */
+export async function reviewCode(
+  ctx: CallContext,
+  contract: TaskContract,
+  plan: TaskPlan,
+  worktreePath: string,
+  baseSha?: string,
+  headSha = 'HEAD'
+): Promise<ReviewResult> {
+  const available = await availableProviders(ctx.config, ctx.runner);
+  const reviewer = pickReviewer(contract.constraints.reviewers, available);
+  if (!reviewer) {
+    throw new ProviderUnavailableError(
+      `Ingen av de tillatte gjennomgangsleverandørene (${contract.constraints.reviewers.join(', ')}) er tilgjengelig. Kjør "doctor" for detaljer.`
     );
   }
-
-  return parseReviewResult('claude', outcome.resultText);
+  return runReview(
+    ctx,
+    'review',
+    reviewer,
+    contract,
+    worktreePath,
+    (diff) => buildReviewPrompt(contract, plan, diff),
+    baseSha,
+    headSha
+  );
 }
 
 /** True når minst ett funn er `blocker` eller `major`. Da stoppes endringen selv om `approved` er true. */

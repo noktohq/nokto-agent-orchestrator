@@ -1,0 +1,174 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
+import { fakeConfig } from '../helpers/config.js';
+import type { ProviderRequest, ProviderResponse } from '../../src/providers/provider.js';
+
+const runMock = vi.fn<(req: ProviderRequest) => Promise<ProviderResponse>>();
+
+vi.mock('../../src/providers/registry.js', () => ({
+  getProvider: (name: string) => ({ name, canWrite: name !== 'gemini', run: runMock }),
+}));
+
+const {
+  BudgetExceededError,
+  callProvider,
+  callStructured,
+  DeadlineExceededError,
+  emptyUsage,
+  TaskCancelledError,
+  TaskRun,
+} = await import('../../src/orchestrator/modelCall.js');
+const { emptyResponse, ProviderCallError, ProviderUnavailableError, StructuredOutputError } =
+  await import('../../src/providers/provider.js');
+
+const runs: InstanceType<typeof TaskRun>[] = [];
+function taskRun(opts: Partial<ConstructorParameters<typeof TaskRun>[0]> = {}) {
+  const run = new TaskRun({
+    taskId: 't',
+    timeoutMinutes: 10,
+    usage: emptyUsage(),
+    isCancelled: () => false,
+    cancelPollMs: 10,
+    ...opts,
+  });
+  runs.push(run);
+  return run;
+}
+
+afterEach(() => {
+  runMock.mockReset();
+  for (const r of runs.splice(0)) r.close();
+});
+
+describe('TaskRun', () => {
+  it('kansellering fra disk avbryter signalet og kallet som kjører', async () => {
+    let cancelled = false;
+    const run = taskRun({ isCancelled: () => cancelled });
+    const never = new Promise<string>(() => undefined);
+    const guarded = run.guard(never);
+    cancelled = true;
+    await expect(guarded).rejects.toBeInstanceOf(TaskCancelledError);
+    expect(run.signal.aborted).toBe(true);
+  });
+
+  it('fristen avbryter og gir DeadlineExceededError', async () => {
+    const run = taskRun({ timeoutMinutes: 0.0005 }); // 30 ms
+    await expect(run.guard(new Promise(() => undefined))).rejects.toBeInstanceOf(
+      DeadlineExceededError
+    );
+    expect(() => run.checkStopped()).toThrow(DeadlineExceededError);
+  });
+
+  it('budsjettet stopper check(), men ikke checkStopped()', () => {
+    const usage = { ...emptyUsage(), costUsd: 1 };
+    const run = taskRun({ maxCostUsd: 1, usage });
+    expect(run.remainingBudgetUsd()).toBe(0);
+    expect(() => run.check()).toThrow(BudgetExceededError);
+    expect(() => run.checkStopped()).not.toThrow();
+  });
+
+  it('registrerer bruk og kall uten pris', () => {
+    const onUsage = vi.fn();
+    const run = taskRun({ onUsage });
+    run.recordUsage(emptyResponse('claude', { costUsd: 0.25, inputTokens: 10, outputTokens: 2 }));
+    run.recordUsage(emptyResponse('codex', { inputTokens: 5 }));
+    expect(run.usage).toEqual({
+      costUsd: 0.25,
+      calls: 2,
+      unpricedCalls: 1,
+      inputTokens: 15,
+      outputTokens: 2,
+    });
+    expect(onUsage).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('callProvider', () => {
+  it('gir kallet høyst gjenstående tid og budsjett, og auditerer provider_call', async () => {
+    runMock.mockResolvedValue(emptyResponse('claude', { ok: true, costUsd: 0.1, model: 'm' }));
+    const usage = { ...emptyUsage(), costUsd: 0.7 };
+    const run = taskRun({ timeoutMinutes: 1, maxCostUsd: 1, usage });
+    const audit = { record: vi.fn() };
+    await callProvider(
+      {
+        config: fakeConfig({ claudeTimeoutSec: 900, claudeMaxBudgetUsd: 5 }),
+        taskId: 't',
+        run,
+        audit: audit as never,
+      },
+      'claude',
+      { role: 'plan', prompt: 'p', cwd: '/repo' }
+    );
+    const req = runMock.mock.calls[0]?.[0];
+    expect(req?.timeoutMs).toBeLessThanOrEqual(60_000);
+    expect(req?.maxBudgetUsd).toBeCloseTo(0.3);
+    expect(req?.signal).toBe(run.signal);
+    expect(run.usage.costUsd).toBeCloseTo(0.8);
+    expect(audit.record).toHaveBeenCalledWith(
+      'provider_call',
+      't',
+      expect.objectContaining({ role: 'plan', provider: 'claude', model: 'm', costUsd: 0.1 })
+    );
+  });
+
+  it('sender ikke budsjett til leverandører som ikke kan håndheve det', async () => {
+    runMock.mockResolvedValue(emptyResponse('codex', { ok: true }));
+    await callProvider(
+      {
+        config: fakeConfig({ claudeMaxBudgetUsd: 5 }),
+        taskId: 't',
+        run: taskRun({ maxCostUsd: 1 }),
+      },
+      'codex',
+      { role: 'review', prompt: 'p', cwd: '/wt' }
+    );
+    expect(runMock.mock.calls[0]?.[0].maxBudgetUsd).toBeUndefined();
+  });
+
+  it('kaller ikke leverandøren når budsjettet er brukt opp', async () => {
+    const run = taskRun({ maxCostUsd: 0.5, usage: { ...emptyUsage(), costUsd: 0.5 } });
+    await expect(
+      callProvider({ config: fakeConfig(), taskId: 't', run }, 'claude', {
+        role: 'plan',
+        prompt: 'p',
+        cwd: '/',
+      })
+    ).rejects.toBeInstanceOf(BudgetExceededError);
+    expect(runMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('callStructured', () => {
+  const schema = z.object({ approved: z.boolean() });
+  const ctx = { config: fakeConfig(), taskId: 't' };
+  const req = { role: 'review' as const, prompt: 'p', cwd: '/', jsonSchema: {} };
+
+  it('leverandør som ikke kan startes gir ProviderUnavailableError', async () => {
+    runMock.mockResolvedValue(emptyResponse('claude', { unavailable: true, errorTail: 'ENOENT' }));
+    await expect(callStructured(ctx, 'claude', req, schema)).rejects.toBeInstanceOf(
+      ProviderUnavailableError
+    );
+  });
+
+  it('mislykket kall gir ProviderCallError', async () => {
+    runMock.mockResolvedValue(emptyResponse('claude', { errorTail: 'boom' }));
+    await expect(callStructured(ctx, 'claude', req, schema)).rejects.toBeInstanceOf(
+      ProviderCallError
+    );
+  });
+
+  it('svar med feil form gir StructuredOutputError', async () => {
+    runMock.mockResolvedValue(emptyResponse('claude', { ok: true, text: '{"approved":"ja"}' }));
+    await expect(callStructured(ctx, 'claude', req, schema)).rejects.toBeInstanceOf(
+      StructuredOutputError
+    );
+  });
+
+  it('gyldig svar valideres og returneres', async () => {
+    runMock.mockResolvedValue(
+      emptyResponse('claude', { ok: true, structured: { approved: true }, text: '' })
+    );
+    const { value } = await callStructured(ctx, 'claude', req, schema);
+    expect(value).toEqual({ approved: true });
+  });
+});

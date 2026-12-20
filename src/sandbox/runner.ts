@@ -18,7 +18,9 @@ import type { ProviderInvocationResult } from '../types.js';
  * - `host`: direkte på verten med allowlist-miljø. Ingen isolasjon av filsystem eller nett.
  *   Krever eksplisitt `--unsafe-host` / `unsafeHost`, og auditeres som `sandbox_disabled`.
  *
- * Planlegger og gjennomgang kjører alltid på verten, i lese-/planmodus (se SECURITY.md).
+ * Alle agentroller kjører i runneren: planlegging og validering med repo-roten
+ * skrivebeskyttet, gjennomgang med worktreet skrivebeskyttet, implementering med worktreet
+ * skrivbart. Gemini kalles via API fra verten og får bare tekst.
  */
 export type RunnerKind = 'docker' | 'host';
 export type AgentCli = 'claude' | 'codex';
@@ -27,12 +29,17 @@ export interface RunnerExecRequest {
   /** `agent`: en agent-CLI. `verify`: en kommando fra kontraktens testRequirements. */
   purpose: 'agent' | 'verify';
   argv: readonly string[];
-  /** Worktreet. Eneste katalog fra verten som er skrivbar i sandboxen. */
+  /** Worktreet (eller repo-roten for planlegging). Montert skrivbart med mindre `readOnly`. */
   cwd: string;
+  /** Monter `cwd` skrivebeskyttet (planlegging, validering, gjennomgang). Bare i Docker. */
+  readOnly?: boolean;
   timeoutMs: number;
   /** Ekstra kataloger som skal være skrivbare (f.eks. katalogen for Codex' resultatfil). */
   writableDirs?: readonly string[];
+  /** Sendes på stdin (prompten til agent-CLI-ene). */
   input?: string;
+  /** Avbryter kallet (kansellering, tidsfrist). Containeren fjernes som ved timeout. */
+  signal?: AbortSignal;
 }
 
 export interface Runner {
@@ -84,6 +91,7 @@ export class HostRunner implements Runner {
       repoRoot: req.cwd,
       timeoutMs: req.timeoutMs,
       ...(req.input !== undefined ? { input: req.input } : {}),
+      ...(req.signal !== undefined ? { signal: req.signal } : {}),
     };
     if (req.purpose === 'verify') {
       // runCommand håndhever allowlisten (S3–S5) før spawn.

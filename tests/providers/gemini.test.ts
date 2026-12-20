@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fakeConfig } from '../helpers/config.js';
 
 interface GenerateContentRequest {
   model: string;
@@ -6,11 +7,17 @@ interface GenerateContentRequest {
   config?: {
     abortSignal?: AbortSignal;
     responseMimeType?: string;
+    responseJsonSchema?: unknown;
   };
 }
 
-const generateContentMock =
-  vi.fn<(req: GenerateContentRequest) => Promise<{ text: string | undefined }>>();
+interface FakeResponse {
+  text: string | undefined;
+  usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
+  modelVersion?: string;
+}
+
+const generateContentMock = vi.fn<(req: GenerateContentRequest) => Promise<FakeResponse>>();
 const constructorOptions: Array<{ apiKey?: string }> = [];
 
 vi.mock('@google/genai', () => ({
@@ -22,108 +29,135 @@ vi.mock('@google/genai', () => ({
   },
 }));
 
-const { runGemini } = await import('../../src/providers/gemini.js');
+const { GeminiProvider } = await import('../../src/providers/gemini.js');
 
-function fakeConfig(overrides: Partial<Record<string, unknown>> = {}) {
-  return {
-    repoRoot: '/repo',
-    stateDir: '/repo/.state',
-    auditDir: '/repo/audit',
-    worktreeDir: '/repo/.worktrees',
-    claudeBin: 'claude',
-    claudeModel: undefined,
-    claudeMaxBudgetUsd: undefined,
-    claudeTimeoutSec: 900,
-    codexBin: 'codex',
-    codexModel: undefined,
-    codexSandbox: 'workspace-write' as const,
-    codexTimeoutSec: 1800,
-    geminiApiKey: 'test-gemini-key-not-a-real-secret',
-    geminiModel: 'gemini-3.5-flash',
-    geminiTimeoutSec: 600,
-    githubToken: undefined,
-    githubApiBase: 'https://api.github.com',
-    githubOwner: undefined,
-    githubRepo: undefined,
-    ...overrides,
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  } as any;
-}
+const KEY = 'test-gemini-key-not-a-real-secret';
+const config = (o: Parameters<typeof fakeConfig>[0] = {}) =>
+  fakeConfig({ geminiApiKey: KEY, geminiModel: 'gemini-test', ...o });
 
-describe('runGemini', () => {
+describe('GeminiProvider', () => {
   afterEach(() => {
     generateContentMock.mockReset();
     constructorOptions.length = 0;
   });
 
-  it('kaller SDK-en med konfigurert modell og returnerer resultat-teksten', async () => {
-    generateContentMock.mockResolvedValue({ text: '{"approved": true, "findings": []}' });
-
-    const outcome = await runGemini('se over diffen', fakeConfig(), { jsonOutput: true });
-
-    expect(outcome.ok).toBe(true);
-    expect(outcome.resultText).toBe('{"approved": true, "findings": []}');
-    expect(outcome.timedOut).toBe(false);
-
-    expect(constructorOptions[0]?.apiKey).toBe('test-gemini-key-not-a-real-secret');
-    const [req] = generateContentMock.mock.calls[0] as [GenerateContentRequest];
-    expect(req.model).toBe('gemini-3.5-flash');
-    expect(req.contents).toBe('se over diffen');
-    expect(req.config?.responseMimeType).toBe('application/json');
-    expect(req.config?.abortSignal).toBeInstanceOf(AbortSignal);
+  it('sender skjemaet som responseJsonSchema og leser tekst, tokens og modell', async () => {
+    generateContentMock.mockResolvedValue({
+      text: '{"approved": true, "findings": []}',
+      usageMetadata: { promptTokenCount: 11, candidatesTokenCount: 4 },
+      modelVersion: 'gemini-test-001',
+    });
+    const schema = { type: 'object' };
+    const res = await new GeminiProvider(config()).run({
+      role: 'review',
+      prompt: 'se over diffen',
+      cwd: '/wt',
+      jsonSchema: schema,
+      timeoutMs: 1000,
+    });
+    expect(res.ok).toBe(true);
+    expect(res.text).toBe('{"approved": true, "findings": []}');
+    expect(res.inputTokens).toBe(11);
+    expect(res.outputTokens).toBe(4);
+    expect(res.model).toBe('gemini-test-001');
+    expect(res.costUsd).toBeNull();
+    expect(constructorOptions[0]?.apiKey).toBe(KEY);
+    const req = generateContentMock.mock.calls[0]?.[0];
+    expect(req?.model).toBe('gemini-test');
+    expect(req?.contents).toBe('se over diffen');
+    expect(req?.config?.responseMimeType).toBe('application/json');
+    expect(req?.config?.responseJsonSchema).toBe(schema);
   });
 
-  it('respekterer GEMINI_MODEL-overstyring og utelater responseMimeType uten jsonOutput', async () => {
+  it('uten skjema: ingen responseMimeType', async () => {
     generateContentMock.mockResolvedValue({ text: 'ok' });
-
-    await runGemini('hei', fakeConfig({ geminiModel: 'gemini-3.5-pro' }));
-
-    const [req] = generateContentMock.mock.calls[0] as [GenerateContentRequest];
-    expect(req.model).toBe('gemini-3.5-pro');
-    expect(req.config?.responseMimeType).toBeUndefined();
+    await new GeminiProvider(config()).run({
+      role: 'review',
+      prompt: 'p',
+      cwd: '/',
+      timeoutMs: 1000,
+    });
+    expect(generateContentMock.mock.calls[0]?.[0].config?.responseMimeType).toBeUndefined();
   });
 
-  it('er utilgjengelig uten GEMINI_API_KEY — ingen nettverkskall, aldri simulert suksess', async () => {
-    const outcome = await runGemini('hei', fakeConfig({ geminiApiKey: undefined }));
-
-    expect(outcome.ok).toBe(false);
-    expect(outcome.stderrTail).toContain('GEMINI_API_KEY');
+  it('uten nøkkel: unavailable, og ingen kall', async () => {
+    const res = await new GeminiProvider(fakeConfig()).run({
+      role: 'review',
+      prompt: 'p',
+      cwd: '/',
+      timeoutMs: 1000,
+    });
+    expect(res.ok).toBe(false);
+    expect(res.unavailable).toBe(true);
+    expect(res.errorTail).toContain('GEMINI_API_KEY');
     expect(generateContentMock).not.toHaveBeenCalled();
   });
 
-  it('tom respons er IKKE suksess', async () => {
+  it('kan aldri implementere', async () => {
+    await expect(
+      new GeminiProvider(config()).run({ role: 'implement', prompt: 'p', cwd: '/', timeoutMs: 1 })
+    ).rejects.toThrow(/implementerer/);
+  });
+
+  it('tom respons er ikke suksess', async () => {
     generateContentMock.mockResolvedValue({ text: undefined });
-    const outcome = await runGemini('hei', fakeConfig());
-    expect(outcome.ok).toBe(false);
-    expect(outcome.resultText).toBe('');
-    expect(outcome.stderrTail).toContain('tom respons');
+    const res = await new GeminiProvider(config()).run({
+      role: 'review',
+      prompt: 'p',
+      cwd: '/',
+      timeoutMs: 1000,
+    });
+    expect(res.ok).toBe(false);
+    expect(res.errorTail).toContain('tom respons');
   });
 
-  it('markerer ok=false ved API-feil og lekker aldri API-nøkkelen i feilmeldingen', async () => {
-    generateContentMock.mockRejectedValue(
-      new Error('401 Unauthorized for key test-gemini-key-not-a-real-secret')
-    );
-
-    const outcome = await runGemini('hei', fakeConfig());
-
-    expect(outcome.ok).toBe(false);
-    expect(outcome.stderrTail).not.toContain('test-gemini-key-not-a-real-secret');
-    expect(outcome.stderrTail).toContain('[GEMINI_API_KEY]');
+  it('API-feil: ok=false, og nøkkelen lekker aldri', async () => {
+    generateContentMock.mockRejectedValue(new Error(`401 Unauthorized for key ${KEY}`));
+    const res = await new GeminiProvider(config()).run({
+      role: 'review',
+      prompt: 'p',
+      cwd: '/',
+      timeoutMs: 1000,
+    });
+    expect(res.ok).toBe(false);
+    expect(res.errorTail).not.toContain(KEY);
+    expect(res.errorTail).toContain('[GEMINI_API_KEY]');
   });
 
-  it('markerer timedOut når kallet avbrytes av timeout', async () => {
+  function hangs(): void {
     generateContentMock.mockImplementation(
-      ({ config }) =>
+      ({ config: c }) =>
         new Promise((_, reject) => {
-          config?.abortSignal?.addEventListener('abort', () =>
-            reject(new Error('This operation was aborted'))
-          );
+          c?.abortSignal?.addEventListener('abort', () => reject(new Error('aborted')));
         })
     );
+  }
 
-    const outcome = await runGemini('hei', fakeConfig({ geminiTimeoutSec: 0.05 }));
+  it('timeout gir timedOut', async () => {
+    hangs();
+    const res = await new GeminiProvider(config()).run({
+      role: 'review',
+      prompt: 'p',
+      cwd: '/',
+      timeoutMs: 20,
+    });
+    expect(res.timedOut).toBe(true);
+    expect(res.aborted).toBe(false);
+  });
 
-    expect(outcome.ok).toBe(false);
-    expect(outcome.timedOut).toBe(true);
+  it('signalet avbryter kallet og gir aborted', async () => {
+    hangs();
+    const controller = new AbortController();
+    const pending = new GeminiProvider(config()).run({
+      role: 'review',
+      prompt: 'p',
+      cwd: '/',
+      timeoutMs: 10_000,
+      signal: controller.signal,
+    });
+    controller.abort();
+    const res = await pending;
+    expect(res.aborted).toBe(true);
+    expect(res.timedOut).toBe(false);
   });
 });
