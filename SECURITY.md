@@ -18,7 +18,8 @@ controls before a human ever sees a pull request. See the "Security" table
 in [README.md](README.md) for the full control list (argument-based process
 execution, binary allowlist, Git subcommand rules, force-push blocking, main
 branch protection, base-branch preflight, worktree isolation, secret
-scanning, Docker sandbox, orchestrator commit, audit-log redaction, Codex
+scanning, Docker sandbox, orchestrator commit, audit log with redaction and
+hash chain, Codex
 sandbox hard block, runtime provider verification, process-group control,
 task state integrity).
 
@@ -243,6 +244,8 @@ decoded once, so a multibyte character split across pipe chunks stays intact),
 pipeline either one fails the task at once: no review, no further attempts, no
 push. The event is written to the audit log as `scope_violation` (with `stage`
 `after_implementation`, `before_worktree`, `secret_scan` or `before_push`).
+The attempt's commits are then saved as a `git bundle` in quarantine before
+the branch is deleted (see "Audit trail" below).
 
 ## Secret gate
 
@@ -281,7 +284,9 @@ A failed or truncated `git log` stops the task (`ScopeInspectionError`). A hit
 in either layer throws `SecretsDetectedError` (gitleaks hits are named
 `gitleaks:<rule-id>`): the task ends in `failed`, nothing is pushed
 and no pull request is created. The worktree is removed and the agent branch
-is kept in the local repository for inspection (quarantine). The audit log
+is kept in the local repository for inspection (quarantine). It is not
+written to a bundle: a file holding the secret would be one more copy of it.
+The audit log
 gets `secret_detected` with the stage, the pattern names and the branch, never
 the matched text. A clean scan before review is recorded as
 `secret_scan_passed`.
@@ -340,7 +345,7 @@ orchestrator's own Git calls:
   guard checked one by one.
 - **Hooks and fsmonitor off everywhere.** All orchestrator Git calls
   (`fetch`, `worktree add/remove/prune`, `branch -D`, `symbolic-ref`, diff,
-  push) run with `-c core.hooksPath=/dev/null -c core.fsmonitor=false`.
+  `bundle create`, push) run with `-c core.hooksPath=/dev/null -c core.fsmonitor=false`.
 - **Secret scan and review see what is pushed.** The scans before review and
   before push read `git log -p` for every commit in `<baseSha>..<headSha>`;
   the reviewers get `git diff <baseSha> <headSha>`. Both use `--text --no-textconv --no-ext-diff
@@ -453,6 +458,57 @@ does not survive either.
   fingerprint, the orchestrator's commit, scope guard, remote base and both
   secret-scan layers.
 
+## Audit trail
+
+`src/audit.ts` writes one JSON line per event to `<auditDir>/<id>.jsonl`,
+after redacting secrets. Each line carries:
+
+- `seq`: its line number in the file, from 0;
+- `prevHash`: the previous line's `hash`, or 64 zeros on the first line. A
+  file written before the chain existed is continued with the SHA-256 of the
+  raw last line;
+- `hash`: SHA-256 of `JSON.stringify` of the line without `hash`.
+
+Data keys named `ts`, `taskId`, `type`, `seq`, `prevHash` or `hash` are
+stored as `data.<key>`, so event data cannot overwrite the chain fields. Only
+one process writes a task's file at a time: `run`, `resume` and `publish`
+hold the task lock, and `cancel` writes nothing.
+
+`nokto-agent audit verify` (`verifyAuditFile`) recomputes every hash and
+reports a line that is not JSON, a line without `hash` after the chain
+started, content that does not match its `hash`, a `prevHash` that does not
+point at the previous line, and a wrong `seq`. It exits with code 1 when a
+file fails and prints `head`, the last line's hash.
+
+**Quarantine bundle.** When the scope guard, the Git integrity check or a
+moved branch stops an attempt (`policy_violation`), `src/security/quarantine.ts`
+runs `git bundle create <file> refs/heads/<branch> ^<base>` before the branch
+is deleted. It runs through `runCommand` with the orchestrator's safety
+flags (`-c core.hooksPath=/dev/null -c core.fsmonitor=false`) and the
+inspection environment; the allowlist accepts `bundle create` in the
+repository root only from the orchestrator itself (`internalMutation`). The
+file is `<taskId>-attempt-<n>-<head12>.bundle` in `<auditDir>/quarantine`
+(`AGENT_ORCH_QUARANTINE_DIR`). A new directory is created with mode 0700;
+the file gets mode 0600. The
+`quarantine_bundle` event records path, SHA-256, size, branch, head and base.
+A branch with no commits beyond the base is not bundled
+(`quarantine_bundle_skipped`). If the bundle cannot be written
+(`quarantine_bundle_failed`), the branch is kept locally. A missing
+independent review deletes the branch without a bundle: nothing in it broke a
+rule. A secret finding keeps the branch and writes no bundle.
+
+**OTLP export.** With `OTEL_EXPORTER_OTLP_ENDPOINT` (or the per-signal
+endpoints) set, `src/telemetry/otlp.ts` sends every audit line as an OTLP log
+record, with `nokto.audit.seq`, `nokto.audit.hash` and
+`nokto.audit.prev_hash`, and every `provider_call` as a span, over OTLP/HTTP
+JSON. Endpoints must be `http` or `https` without a user name or password;
+credentials go in `OTEL_EXPORTER_OTLP_HEADERS`, and `doctor` shows only the
+header names. A failed or slow receiver never stops a task: requests time out
+after `OTEL_EXPORTER_OTLP_TIMEOUT`, and when the run ends the failure is
+written to the audit file only, as `telemetry_export_failed`. A receiver that
+keeps the hashes is the copy outside the machine that shows a rewritten
+tail.
+
 ## Known limitations
 
 - **The gaps from the December 2026 audit are closed.** Plan JSON validated
@@ -490,6 +546,20 @@ does not survive either.
 - **Immutability is checked on the net diff.** An intermediate commit may
   change an immutable file as long as a later commit restores it; every
   commit is still checked against the other path rules.
+- **The hash chain is local.** It shows a changed, removed, inserted or
+  reordered line. Someone who can write the audit directory can rewrite the
+  whole tail with new hashes, or remove lines from the end, and the file
+  still verifies. Compare `head` from `audit verify` with a copy kept
+  elsewhere, or with the hashes the OTLP receiver got.
+- **The OTLP export is best effort.** It speaks only `http/json` and does not
+  retry: records lost to a failed receiver are not sent again, and the audit
+  file stays the source. The export sends the redacted events, with file
+  paths, branch names, reasons and costs, to the receiver.
+- **A secret finding leaves no file.** The branch is kept in the local
+  repository only; deleting it there removes the evidence.
+- **Gemini has no CLI version.** `provider_call.cliVersion` is `null` for
+  Gemini, which is called through the SDK. The model name comes from the
+  answer.
 - The base-branch preflight cannot read ruleset bypass lists without admin
   access. A token whose owner is on a bypass list can still push to the base
   branch. The check runs once when a run starts.

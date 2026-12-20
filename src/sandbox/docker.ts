@@ -352,6 +352,7 @@ export class DockerSandbox implements Runner {
   readonly kind = 'docker' as const;
   private closed = false;
   private agents: Set<AgentCli> | null = null;
+  private versions: Partial<Record<AgentCli, Promise<string | null>>> = {};
 
   private constructor(
     private readonly settings: SandboxSettings,
@@ -495,12 +496,19 @@ export class DockerSandbox implements Runner {
     if (this.agents !== null) return this.agents;
     const found = new Set<AgentCli>();
     for (const cli of ['claude', 'codex'] as const) {
-      if ((await probeAgentVersion(this.settings, this.user, cli, this.labels())) !== null) {
-        found.add(cli);
-      }
+      if ((await this.agentVersion(cli)) !== null) found.add(cli);
     }
     this.agents = found;
     return found;
+  }
+
+  /** Versjonen av en agent-CLI i imaget, probet én gang per sandbox (P1-4). */
+  agentVersion(cli: AgentCli): Promise<string | null> {
+    const cached = this.versions[cli];
+    if (cached !== undefined) return cached;
+    const probe = probeAgentVersion(this.settings, this.user, cli, this.labels()).catch(() => null);
+    this.versions[cli] = probe;
+    return probe;
   }
 
   async exec(req: RunnerExecRequest): Promise<ProviderInvocationResult> {

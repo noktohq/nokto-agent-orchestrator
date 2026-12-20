@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadOtlpSettings, OtlpConfigError, type OtlpSettings } from './telemetry/otlp.js';
 
 /** Pakkens rot (samme fra src/ og dist/). */
 export const PKG_ROOT = resolve(fileURLToPath(import.meta.url), '..', '..');
@@ -62,6 +63,13 @@ export interface OrchestratorConfig {
   stateDir: string;
   auditDir: string;
   worktreeDir: string;
+  /**
+   * Git-bundler fra agentgrener som stoppes av scope-vakten (S14). Standard
+   * `<auditDir>/quarantine`; se quarantineDirOf().
+   */
+  quarantineDir?: string;
+  /** OTLP-eksport av auditloggen (P1-4). Utelatt når ingen endepunkter er satt. */
+  otlp?: OtlpSettings;
 
   claudeBin: string;
   claudeModel: string | undefined;
@@ -116,8 +124,18 @@ export function loadConfig(): OrchestratorConfig {
   const auditDir = optionalEnv('AGENT_ORCH_AUDIT_DIR') ?? resolve(PKG_ROOT, 'audit');
   const worktreeDir = optionalEnv('AGENT_ORCH_WORKTREE_DIR') ?? resolve(PKG_ROOT, '.worktrees');
 
+  const quarantineDir = optionalEnv('AGENT_ORCH_QUARANTINE_DIR');
+
   for (const dir of [stateDir, auditDir, worktreeDir]) {
     mkdirSync(dir, { recursive: true });
+  }
+
+  let otlp: OtlpSettings | null;
+  try {
+    otlp = loadOtlpSettings(process.env);
+  } catch (err) {
+    if (err instanceof OtlpConfigError) throw new ConfigError(err.message);
+    throw err;
   }
 
   const config: OrchestratorConfig = {
@@ -125,6 +143,8 @@ export function loadConfig(): OrchestratorConfig {
     stateDir,
     auditDir,
     worktreeDir,
+    ...(quarantineDir !== undefined ? { quarantineDir: resolve(quarantineDir) } : {}),
+    ...(otlp !== null ? { otlp } : {}),
 
     claudeBin: optionalEnv('AGENT_CLAUDE_BIN') ?? 'claude',
     claudeModel: optionalEnv('AGENT_CLAUDE_MODEL'),
@@ -153,4 +173,9 @@ export function loadConfig(): OrchestratorConfig {
 /** Kun for tester — nullstiller cachet config slik at env-endringer plukkes opp på nytt. */
 export function resetConfigCache(): void {
   cached = null;
+}
+
+/** Katalogen for karantenebundler: AGENT_ORCH_QUARANTINE_DIR eller `<auditDir>/quarantine`. */
+export function quarantineDirOf(config: OrchestratorConfig): string {
+  return config.quarantineDir ?? resolve(config.auditDir, 'quarantine');
 }

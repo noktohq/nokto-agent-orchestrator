@@ -272,6 +272,9 @@ function assertGitCommandAllowed(rawArgs: readonly string[], ctx: CommandContext
 
   if (isReadOnlyGitInvocation(args)) return;
   if (ctx.internalMutation === true && INTERNAL_MUTATION_GIT_SUBCOMMANDS.has(sub)) return;
+  // Karantenebundel (S14): `bundle create` skriver en fil utenfor repoet og endrer ingen ref.
+  // `bundle unbundle` og `bundle verify` er ikke med.
+  if (ctx.internalMutation === true && sub === 'bundle' && args[1] === 'create') return;
   throw new CommandNotAllowedError(
     `git ${sub} nektet i repo-roten (${ctx.repoRoot}). Bare rene lesekommandoer kjører her; muterende git-kommandoer skal kjøre i en isolert worktree.`
   );

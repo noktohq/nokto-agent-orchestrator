@@ -11,7 +11,7 @@ nokto-agent doctor
 nokto-agent doctor --base-branch main
 ```
 
-`doctor` reports the actual (not assumed) availability of `claude`, `codex`, and GitHub access (`GITHUB_TOKEN`). For `claude` and `codex` it also reports whether the installed version is the contract-tested one. Under `sandbox` it reports the Docker version, whether the sandbox image exists, the host allowlist and the `claude` and `codex` versions inside the image; when the sandbox is unavailable it also prints a warning. Under `gitleaks` it reports the mode (`AGENT_GITLEAKS`), the binary and its version; with `AGENT_GITLEAKS=required` and no binary it prints a warning. Run this first for any unexpected failure — most operational problems are a missing or misconfigured provider, not a bug in the orchestrator.
+`doctor` reports the actual (not assumed) availability of `claude`, `codex`, and GitHub access (`GITHUB_TOKEN`). For `claude` and `codex` it also reports whether the installed version is the contract-tested one. Under `sandbox` it reports the Docker version, whether the sandbox image exists, the host allowlist and the `claude` and `codex` versions inside the image; when the sandbox is unavailable it also prints a warning. Under `gitleaks` it reports the mode (`AGENT_GITLEAKS`), the binary and its version; with `AGENT_GITLEAKS=required` and no binary it prints a warning. Under `telemetry` it shows whether the OTLP export is on, the endpoints without query string, the service name and the header names, never their values; it does not contact the receiver. Run this first for any unexpected failure — most operational problems are a missing or misconfigured provider, not a bug in the orchestrator.
 
 GitHub is reported as available only when `GITHUB_TOKEN` is set: pull-request creation and the base-branch check use the REST API with that token. An installed `gh` CLI is shown for information and is not used. The token's permissions are verified only when it is used. `--base-branch` checks the branch protection and exits with code 1 when it does not meet the requirements.
 
@@ -83,6 +83,10 @@ The secret scan before review and before push has two layers: the orchestrator's
 | Symptom                                                                                                                                      | Likely cause                                                                                                                                                       | Action                                                                                                                                                                                                                                                                          |
 | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `AGENT_ORCH_REPO_ROOT er ikke satt`                                                                                                          | The variable is missing; there is no default                                                                                                                       | Set it to the root of the Git repository the orchestrator works in, or load `.env` with `--env-file`                                                                                                                                                                            |
+| `OTEL_EXPORTER_OTLP_PROTOCOL=<x> støttes ikke`, `Ugyldig OTLP-endepunkt`, `OTLP-endepunktet ...` or `... OTEL_EXPORTER_OTLP_HEADERS ...`     | An `OTEL_*` setting is invalid. Every command stops, `doctor` included                                                                                             | Fix or unset the variable. Only `http/json`, `http(s)` URLs without user name or password, and headers as `key=value,...`                                                                                                                                                       |
+| `telemetry_export_failed` in `audit/<id>.jsonl`                                                                                              | The OTLP receiver did not answer, timed out or rejected the request                                                                                                | The task was not affected and the audit file is complete. `lastError` names the cause; check the endpoint, the headers and the network from the orchestrator's host. Failed records are not sent again                                                                          |
+| `audit verify` exits with code 1                                                                                                             | A line in the audit file was changed, removed, inserted or reordered, or is not JSON                                                                               | Treat it as an incident. See [Audit chain](#audit-chain)                                                                                                                                                                                                                        |
+| `quarantine_bundle_failed` in `audit/<id>.jsonl`                                                                                             | The bundle could not be written (disk, permissions, unknown base)                                                                                                  | The branch is kept locally. Inspect it as in [Secret in quarantine](#secret-in-quarantine), without rotating anything, then delete it                                                                                                                                           |
 | `doctor` shows `claude`/`codex` as `available: false`                                                                                        | CLI not installed, or not on `PATH`                                                                                                                                | Install the CLI, or set `AGENT_CLAUDE_BIN`/`AGENT_CODEX_BIN` to the full path                                                                                                                                                                                                   |
 | `doctor` warns that the version is not contract-tested                                                                                       | The installed CLI differs from `src/providers/cliVersions.ts`                                                                                                      | Run `NOKTO_CLI_CONTRACT=1 pnpm exec vitest run tests/contract`. If it passes, update the pinned version                                                                                                                                                                         |
 | `Basegrenen "<b>" er ikke tilstrekkelig beskyttet`                                                                                           | No ruleset or branch protection, `GITHUB_TOKEN` missing, or the protection cannot be read                                                                          | See [Base-branch protection](#base-branch-protection)                                                                                                                                                                                                                           |
@@ -132,6 +136,42 @@ git branch -D agent/<id>-<attempt>
 
 4. Run the contract again under a new id once the cause is removed, for example a secret in a file the agent could read.
 
+## Quarantine bundle
+
+A scope violation, a failed Git integrity check or a moved branch stops the task as `policy_violation`. Before the branch is deleted, its commits from the base are written to a bundle in `<auditDir>/quarantine` (`AGENT_ORCH_QUARANTINE_DIR`). The `quarantine_bundle` event in `audit/<id>.jsonl` holds `path`, `sha256`, `branch`, `head` and `base`. Inspect it from the repository root, where the base commit exists:
+
+```bash
+sha256sum <path>
+git bundle verify <path>
+git fetch <path> refs/heads/<branch>:refs/quarantine/<id>
+git log -p <base>..refs/quarantine/<id>
+git update-ref -d refs/quarantine/<id>
+```
+
+1. The checksum must match `sha256` in the event. If it does not, the file was changed after the run: treat it as an incident.
+2. Never push the fetched ref and never open a pull request from it.
+3. Keep the file as long as the incident needs it; the audit log points at it. Delete it with `rm <path>` when you are done.
+
+A branch with no commits beyond the base has nothing to save (`quarantine_bundle_skipped`). A missing independent review deletes the branch without a bundle.
+
+## Audit chain
+
+```bash
+nokto-agent audit verify                  # every file in <auditDir>, dry-run included
+nokto-agent audit verify --task-id <id>
+nokto-agent audit verify --file <path>
+```
+
+The output is JSON per file: `ok`, the line counts `lines`, `chained` and `unchained`, `head` (the last line's hash) and `issues`, each with a line number and a reason. The exit code is 1 when a file fails. A file written before the chain existed has its unchained lines first and still verifies.
+
+When it fails:
+
+1. Copy the audit directory and the quarantine directory before anything else writes to them.
+2. Compare with the OTLP receiver, if the export was on: each record carries `nokto.audit.seq` and `nokto.audit.hash`. The first line where they differ is where the file was changed.
+3. Treat the task's result as unproven. Do not merge its pull request before the cause is found.
+
+The chain does not show lines removed from the end, or a tail rewritten with new hashes. Store `head` outside the machine after each run, or keep the OTLP export on, to catch that.
+
 ## Resume
 
 `resume` continues a task from the stored step. It applies to a task in a running phase (the process stopped) and to a failed task whose failure kind is resumable: `provider_unavailable`, `provider_error`, `infra`, `deadline_exceeded`. `status` shows `resumable: true` for those.
@@ -162,11 +202,11 @@ Runtime data lives outside git (`.gitignore`):
 
 ```bash
 rm -rf .state      # stored task state, task locks and .state/dry-run
-rm -rf audit       # JSONL audit logs, including audit/dry-run
+rm -rf audit       # JSONL audit logs, including audit/dry-run and the bundles in audit/quarantine
 rm -rf .worktrees  # git worktrees — prefer "git worktree remove" over rm where possible
 ```
 
-Use `git worktree remove --force <path>` from the repo root instead of a raw `rm -rf` on a worktree directory — it keeps git's internal worktree registry consistent. Do not delete `.state` while a run is active: it holds the task locks.
+Use `git worktree remove --force <path>` from the repo root instead of a raw `rm -rf` on a worktree directory — it keeps git's internal worktree registry consistent. Do not delete `.state` while a run is active: it holds the task locks. Delete a quarantine bundle only when its incident is closed.
 
 The sandbox removes its containers and networks when the task ends, and removes leftovers from the same task id the next time it starts. If the orchestrator process was killed, list and remove the rest by label (only when no task is running):
 
@@ -191,8 +231,9 @@ Usage is stored in the task state (`usage`) and in the audit log (`provider_call
 ## Incident handling
 
 1. **A run stops unexpectedly** — check `status --task-id <id>` for `failure` (kind and reason) and the last `failureReason`, and `audit/<id>.jsonl` for the full timestamped event history (secrets redacted).
-2. **Suspected out-of-scope change** — at a scope violation the worktree and the local agent branch are both deleted, and nothing is pushed. The `scope_violation` events in `audit/<id>.jsonl` list the violating paths and rules. The commits remain unreachable objects until `git gc` prunes them; `git fsck --unreachable --no-reflogs` can usually find them.
+2. **Suspected out-of-scope change** — at a scope violation nothing is pushed and the worktree is removed. The attempt's commits are saved as a bundle before the local branch is deleted. The `scope_violation` events in `audit/<id>.jsonl` list the violating paths and rules, and `quarantine_bundle` names the file: see [Quarantine bundle](#quarantine-bundle). After `quarantine_bundle_failed` the branch is still in the local repository.
 3. **A PR was opened with unwanted content** — close it on GitHub. The orchestrator never pushes to `main` and never merges, so this is always reversible without touching the main branch.
 4. **A run used `--allow-unprotected-base`** — the `base_protection_overridden` event records that the run went without protection and what was missing. Activate the ruleset before the next run.
 5. **A run used `--unsafe-host`** — the `sandbox_disabled` event records that the agents and verification ran on the host. Treat every file and credential the orchestrator's user can read as visible to the provider, and rotate what matters.
-6. **Rolling back the orchestrator itself** — it never writes outside its own worktrees, state and audit directories during a run; `git revert` of the commit that introduced it is safe.
+6. **The audit chain does not verify** — see [Audit chain](#audit-chain).
+7. **Rolling back the orchestrator itself** — it never writes outside its own worktrees, state and audit directories during a run; `git revert` of the commit that introduced it is safe.

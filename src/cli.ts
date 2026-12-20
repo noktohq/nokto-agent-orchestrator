@@ -3,6 +3,9 @@ import { randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
 import { Command } from 'commander';
 import { loadConfig, ConfigError } from './config.js';
+import { auditFiles, verifyAuditFile } from './audit.js';
+import { existsSync } from 'node:fs';
+import { assertValidTaskId } from './orchestrator/taskStore.js';
 import { runDoctor } from './providers/detect.js';
 import { planTask } from './orchestrator/planner.js';
 import { validatePlan } from './orchestrator/validator.js';
@@ -24,6 +27,7 @@ import { loadTaskContract } from './orchestrator/contractIo.js';
 import { openRunner, SandboxUnavailableError, type Runner } from './sandbox/runner.js';
 import { inspectGitleaks } from './security/gitleaks.js';
 import { inspectSandbox } from './sandbox/docker.js';
+import { describeTelemetry } from './telemetry/otlp.js';
 import type { TaskContract, TaskPlan } from './types.js';
 
 function printJson(value: unknown): void {
@@ -77,7 +81,7 @@ program
 program
   .command('doctor')
   .description(
-    'Sjekker faktisk tilgjengelighet av claude/codex/gh-CLI, GEMINI_API_KEY, GITHUB_TOKEN, Docker-sandboxen og gitleaks'
+    'Sjekker faktisk tilgjengelighet av claude/codex, GEMINI_API_KEY, GITHUB_TOKEN, Docker-sandboxen og gitleaks, og viser OTLP-oppsettet'
   )
   .option(
     '--base-branch <gren>',
@@ -88,9 +92,10 @@ program
     const report = await runDoctor(config);
     const sandbox = await inspectSandbox();
     const gitleaks = await inspectGitleaks();
+    const telemetry = describeTelemetry(config.otlp);
     if (opts.baseBranch) {
       const baseBranchProtection = await checkBaseBranchProtection(config, opts.baseBranch);
-      printJson({ providers: report, sandbox, gitleaks, baseBranchProtection });
+      printJson({ providers: report, sandbox, gitleaks, telemetry, baseBranchProtection });
       if (!baseBranchProtection.ok) {
         process.stderr.write(
           `Advarsel: basegrenen "${opts.baseBranch}" oppfyller ikke kravene: ${baseBranchProtection.problems.join(' ')}\n`
@@ -98,7 +103,7 @@ program
         process.exitCode = 1;
       }
     } else {
-      printJson({ providers: report, sandbox, gitleaks });
+      printJson({ providers: report, sandbox, gitleaks, telemetry });
     }
     if (gitleaks.mode === 'required' && !gitleaks.available) {
       process.stderr.write(`Advarsel: ${gitleaks.detail}\n`);
@@ -293,6 +298,31 @@ program
     });
     printJson(state);
     if (state.phase !== 'pr_created') process.exitCode = 1;
+  });
+
+const auditCommand = program.command('audit').description('Auditloggen');
+auditCommand
+  .command('verify')
+  .description(
+    'Kontrollerer hashkjeden i auditloggen: en endret, fjernet, satt inn eller flyttet linje gir exit-kode 1'
+  )
+  .option('--task-id <id>', 'én oppgave; uten denne kontrolleres alle auditfilene')
+  .option('--file <path>', 'en bestemt auditfil')
+  .action((opts: { taskId?: string; file?: string }) => {
+    let files: string[];
+    if (opts.file !== undefined) {
+      files = [resolve(opts.file)];
+    } else {
+      const config = loadConfig();
+      if (opts.taskId !== undefined) assertValidTaskId(opts.taskId);
+      files = auditFiles(config.auditDir, opts.taskId);
+    }
+    if (files.length === 0) fail('Fant ingen auditfiler.');
+    const missing = files.filter((f) => !existsSync(f));
+    if (missing.length > 0) fail(`Auditfilen finnes ikke: ${missing.join(', ')}`);
+    const results = files.map((f) => verifyAuditFile(f));
+    printJson(results);
+    if (results.some((r) => !r.ok)) process.exitCode = 1;
   });
 
 try {

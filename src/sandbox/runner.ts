@@ -49,6 +49,11 @@ export interface Runner {
   /** Agent-CLI-ene som faktisk finnes der runneren kjører. */
   availableAgents(): Promise<Set<AgentCli>>;
   /**
+   * Versjonen av en agent-CLI der runneren kjører, eller null når den ikke finnes. Logges i
+   * `provider_call` (P1-4). Valgfri for testrunnere.
+   */
+  agentVersion?(cli: AgentCli): Promise<string | null>;
+  /**
    * Kjører et kall. `verify`-kommandoer går alltid gjennom kommando-allowlisten først;
    * agent-CLI-er gjør ikke (de er ikke i den).
    */
@@ -76,13 +81,26 @@ export class HostRunner implements Runner {
     return hostBin;
   }
 
+  private report: ReturnType<typeof runDoctor> | null = null;
+
+  private doctorReport(): ReturnType<typeof runDoctor> {
+    this.report ??= runDoctor(this.config);
+    return this.report;
+  }
+
   async availableAgents(): Promise<Set<AgentCli>> {
-    const report = await runDoctor(this.config);
+    const report = await this.doctorReport();
     const out = new Set<AgentCli>();
     for (const r of report) {
       if (r.available && (r.provider === 'claude' || r.provider === 'codex')) out.add(r.provider);
     }
     return out;
+  }
+
+  async agentVersion(cli: AgentCli): Promise<string | null> {
+    const report = await this.doctorReport();
+    const entry = report.find((r) => r.provider === cli);
+    return entry !== undefined && entry.available ? (entry.version ?? null) : null;
   }
 
   async exec(req: RunnerExecRequest): Promise<ProviderInvocationResult> {
