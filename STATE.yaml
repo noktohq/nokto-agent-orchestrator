@@ -4,9 +4,9 @@ schema_version: 1
 project: nokto-agent-orchestrator — agentisk kodeleveranse via PR
 repo: noktohq/nokto-agent-orchestrator
 state: active
-phase: v1 i bruk; P0 ferdig, P1-herding etter revisjon desember 2026
-now: 'P1-1, P1-2, P1-3, gitleaks i pipelinen og sandbox for alle agentroller ferdig på grenen
-  nokto/intelligent-shannon-gwszpl (91df987), venter på PR og CI'
+phase: v1 i bruk; P0 og P1-1 til P1-3 ferdig etter revisjon desember 2026
+now: 'P1-1, P1-2, P1-3, gitleaks i pipelinen og sandbox for alle agentroller flettet til main (PR #16,
+  merge-commit 077117c); ingen uflettet arbeid'
 next:
   - 'Verifiser med ekte modellkall: strukturert output med skjemaene (Codex --output-schema i OpenAI strict,
     blant annet minItems; Gemini responseJsonSchema med type-lister og additionalProperties), Codex sin egen
@@ -34,9 +34,9 @@ done:
       gitleaks som andre lag i hemmelighetsporten (AGENT_GITLEAKS); planlegger, planvalidering og reviewere i
       sandboxen med skrivebeskyttet montering; reviewer i worktreet (T9)'
     at: '2026-12-20'
-    evidence: 'grenen nokto/intelligent-shannon-gwszpl, commit 91df987; vitest 38 filer, 468 bestått,
-      27 hoppet over, ingen forventede feil; kontrakttest 11/11; sandbox 38/38 mot Docker 29.9.3; gitleaks-tester
-      21/21 mot gitleaks 8.28.0'
+    evidence: 'PR #16, merge-commit 077117c på main; CI grønn (validate, cli-contract, sandbox, security);
+      vitest 38 filer, 468 bestått, 27 hoppet over, ingen forventede feil; kontrakttest 11/11; sandbox 38/38;
+      gitleaks-tester 21/21 mot gitleaks 8.28.0'
   - what: 'P0-2 etter revisjon: implementerer og verifisering i Docker-sandbox med skrivebeskyttet rotfilsystem,
       tom HOME, cap-drop ALL, no-new-privileges, PID-grense, skrivebeskyttet git-katalog med sanert konfig,
       internt nett med egress-proxy og eksakt vertsallowlist, allowlist-miljø uten vertsvariabler; feiler
@@ -127,20 +127,20 @@ milestones:
     evidence: 'PR #15, merge-commit 9e31dfb på main'
   - id: p1-1
     title: 'P1-1 etter revisjon: leverandørgrensesnitt, strukturert output, prompt via stdin'
-    status: in_progress
+    status: done
     date: '2026-12-20'
-    evidence: 'grenen nokto/intelligent-shannon-gwszpl, commit 91df987 — ikke flettet til main'
+    evidence: 'PR #16, merge-commit 077117c på main'
   - id: p1-2
     title: 'P1-2 etter revisjon: kostnad og tid håndheves'
-    status: in_progress
+    status: done
     date: '2026-12-20'
-    evidence: 'grenen nokto/intelligent-shannon-gwszpl, commit 91df987 — ikke flettet; pris for Codex og Gemini
-      mangler'
+    evidence: 'PR #16, merge-commit 077117c på main; akseptansekriteriene oppfylt, men pris for Codex og Gemini
+      mangler og fristen gjelder per kjøring (se next)'
   - id: p1-3
     title: 'P1-3 etter revisjon: resume, cancel og feiltaksonomi'
-    status: in_progress
+    status: done
     date: '2026-12-20'
-    evidence: 'grenen nokto/intelligent-shannon-gwszpl, commit 91df987 — ikke flettet til main'
+    evidence: 'PR #16, merge-commit 077117c på main'
 environment:
   runtime: Node 20+, pnpm 9; Docker og sandbox-image med claude og codex (sandbox/Dockerfile); gitleaks 8
     valgfritt (AGENT_GITLEAKS); GEMINI_API_KEY valgfritt; claude/codex på verten bare med --unsafe-host
@@ -150,11 +150,11 @@ environment:
 production_status: unknown
 production_note: deploy/cloudrun finnes; om Cloud Run-tjenesten kjører nå er ukjent.
 branch: main
-last_verified_commit: 9e31dfb
+last_verified_commit: 077117c
 last_checkpoint:
   at: '2026-12-20'
-  branch: nokto/intelligent-shannon-gwszpl
-  commit: 91df987
+  branch: main
+  commit: 077117c
   dirty: false
   done:
     - 'src/providers/provider.ts og registry.ts: ModelProvider.run for claude, codex og gemini; ProviderResponse
@@ -186,8 +186,10 @@ last_checkpoint:
       av proxyen; claude avbrutt etter 2,2 s gav aborted; bare proxy-containeren igjen'
     - 'CI på main for 9e31dfb: success på alle jobber, inkludert Sandbox (Docker) med apt-steget i
       sandbox/Dockerfile'
+    - 'CI på PR #16 for 10abf3c: alle fire jobbene grønne; kontrakttest 11/11 og sandbox 38/38 uten
+      hoppede tester, gitleaks 8.28.0 lastet ned med SHA-256-kontroll, gitleaks-testene 21/21, ingen lekkasjer'
+    - 'CI på main for 077117c etter fletting: success på alle jobber'
   not_verified:
-    - CI på grenen (kjører først på pull request)
     - 'Ekte modellsvar med skjemaene: Codex --output-schema er bare tolket av CLI-en; om OpenAI strict godtar
       minItems er ukjent; Gemini responseJsonSchema med type-lister og additionalProperties er ukjent'
     - Ekte modellkall og ende-til-ende-kjøring med alle roller i sandboxen
@@ -201,7 +203,8 @@ last_checkpoint:
     - 'Fristen gjelder per kjøring, ikke hele oppgaven på tvers av resume'
     - 'P1-4, P1-5, rest av P1-6 og P1-7'
   blockers: []
-  next_action: Opprett PR fra nokto/intelligent-shannon-gwszpl og la CI kjøre
+  next_action: 'Eier aktiverer ruleset på main; deretter P1-4 (revisjonsspor) eller verifisering med ekte
+    modellkall og lite budsjett'
 last_session: null
 security_findings:
   - what: allowedPaths håndheves ikke strukturelt mot implementerers diff (kjent gap)
