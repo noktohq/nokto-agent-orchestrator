@@ -5,8 +5,8 @@ project: nokto-agent-orchestrator — agentisk kodeleveranse via PR
 repo: noktohq/nokto-agent-orchestrator
 state: active
 phase: v1 i bruk; P0 og P1-1 til P1-4, P1-6 og P1-7 ferdig etter revisjon desember 2026; P1-5 gjenstår
-now: 'P1-4 (revisjonsspor) ferdig på 66d1abf over 3e9c8a0; leveres som egen PR etter PR #18 (P1-6 og
-  P1-7 rest, grønn CI, venter på fletting)'
+now: 'P1-4 (revisjonsspor) ferdig på 66d1abf; PR #18 (P1-6 og P1-7 rest) flettet som 312f58c; P1-4 i egen
+  PR mot main, venter på CI og menneskelig fletting'
 next:
   - 'Verifiser med ekte modellkall: strukturert output med skjemaene (Codex --output-schema i OpenAI strict,
     blant annet minItems; Gemini responseJsonSchema med type-lister og additionalProperties), Codex sin egen
@@ -206,7 +206,7 @@ last_checkpoint:
     - 'Inspeksjonen i RUNBOOK (sha256sum, git bundle verify, git fetch av refs/heads/<gren>, git log,
       git update-ref -d) kjørt i et testrepo'
     - 'gitleaks dir over alle endrede filer, med repoets konfig og med standardreglene: ingen funn'
-    - 'CI for PR #18 (3e9c8a0): alle fire jobbene grønne'
+    - 'CI for PR #18 (3e9c8a0): alle fire jobbene grønne; PR #18 flettet 2026-12-22 som 312f58c'
   not_verified:
     - 'Ekte modellsvar med skjemaene: Codex --output-schema er bare tolket av CLI-en; om OpenAI strict godtar
       minItems er ukjent; Gemini responseJsonSchema med type-lister og additionalProperties er ukjent'
@@ -222,8 +222,8 @@ last_checkpoint:
     - 'Fristen gjelder per kjøring, ikke hele oppgaven på tvers av resume'
     - 'P1-5'
   blockers: []
-  next_action: 'Når PR #18 er flettet: spol nokto/intelligent-shannon-gwszpl fram til 66d1abf og STATE-commiten,
-    push, og opprett PR for P1-4'
+  next_action: 'La CI kjøre på PR-en for P1-4 fra nokto/intelligent-shannon-gwszpl; et menneske fletter;
+    deretter P1-5'
 last_session: null
 security_findings:
   - what: allowedPaths håndheves ikke strukturelt mot implementerers diff (kjent gap)
@@ -304,7 +304,7 @@ security_findings:
     status: accepted
     ref: 'SECURITY.md: Known limitations'
     since: '2026-12-20'
-updated_at: '2026-12-20T08:06:55Z'
+updated_at: '2026-12-22T06:29:31Z'
 sources:
   - README.md
   - RUNBOOK.md
