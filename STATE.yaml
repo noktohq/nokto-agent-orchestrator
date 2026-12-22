@@ -4,9 +4,9 @@ schema_version: 1
 project: nokto-agent-orchestrator — agentisk kodeleveranse via PR
 repo: noktohq/nokto-agent-orchestrator
 state: active
-phase: v1 i bruk; P0, P1-1 til P1-3 ferdig; P1-6 og P1-7 til PR etter revisjon desember 2026
-now: 'P1-6 rest (testtall fra CI, garantitabell) og P1-7 rest (F4, T16, T10) ferdig på grenen
-  nokto/intelligent-shannon-gwszpl (c802d30), venter på PR og CI'
+phase: v1 i bruk; P0 og P1-1 til P1-4, P1-6 og P1-7 ferdig etter revisjon desember 2026; P1-5 gjenstår
+now: 'P1-4 (revisjonsspor) ferdig på 66d1abf; PR #18 (P1-6 og P1-7 rest) flettet som 312f58c; P1-4 i egen
+  PR mot main, venter på CI og menneskelig fletting'
 next:
   - 'Verifiser med ekte modellkall: strukturert output med skjemaene (Codex --output-schema i OpenAI strict,
     blant annet minItems; Gemini responseJsonSchema med type-lister og additionalProperties), Codex sin egen
@@ -15,7 +15,8 @@ next:
     har ingen ekstern DNS)'
   - 'P1-2 rest: pris for Codex og Gemini (i dag bare tokens, unpricedCalls), kostnad for avbrutte kall, og
     om fristen skal gjelde hele oppgaven på tvers av resume (i dag per kjøring)'
-  - 'P1-4: revisjonsspor med hashkjede, CLI-versjon per kall, OTel-eksport og git bundle ved sikkerhetsbrudd'
+  - 'P1-4 rest: OTLP-eksporten har ingen retry og bare http/json; hashkjeden forankres eksternt bare via
+    OTLP eller en kopi av head som operatøren lagrer'
   - 'P1-5: testdekning for CLI og MCP (config dekket av tests/config.test.ts), og planlagt
     ende-til-ende-røyktest mot testrepo'
   - Følg opp moderat advisory GHSA-g3hv-75wg-m249 i minimatch 10 (dev, via @typescript-eslint) når upstream
@@ -26,6 +27,13 @@ waiting:
 blockers: []
 decisions_needed: []
 done:
+  - what: 'P1-4: hashkjede i auditloggen (seq, prevHash, hash) og nokto-agent audit verify; git bundle i
+      karantene før grenen slettes ved scope-brudd, Git-integritetsfeil og flyttet gren; cliVersion i
+      provider_call; OTLP/HTTP JSON-eksport av auditlinjer som loggposter og provider_call som spans;
+      doctor og agent_doctor viser telemetri med bare header-navn'
+    at: '2026-12-20'
+    evidence: 'commit 66d1abf; vitest 44 filer, 513 bestått, 27 hoppet over; OTLP mot OpenTelemetry
+      Collector contrib 0.167.0 i Docker: loggposter og spans under én trace-ID'
   - what: 'P1-6 rest: scripts/testCounts.ts sammenligner testtallene i README.md og README.no.md med Vitests
       JSON-rapport i alle fire CI-jobbene (main, contract, sandbox, gitleaks; de tre siste uten hoppede tester);
       tabell over garantier og ikke-garantier med lenke til testene. P1-7 rest: doctor melder GitHub bare med
@@ -162,55 +170,60 @@ last_verified_commit: 077117c
 last_checkpoint:
   at: '2026-12-20'
   branch: nokto/intelligent-shannon-gwszpl
-  commit: c802d30
+  commit: 66d1abf
   dirty: false
   done:
-    - 'scripts/testCounts.ts (pnpm run test:counts --suite <main|contract|sandbox|gitleaks> --report <json>
-      [--write]); ci.yml skriver JSON-rapport og kjører sjekken i validate, cli-contract, sandbox og security'
-    - 'README og README.no: Guarantees and non-guarantees / Garantier og ikke-garantier øverst'
-    - 'src/config.ts: AGENT_ORCH_REPO_ROOT påkrevd (ConfigError), DEFAULT_GEMINI_MODEL gemini-3.6-flash;
-      src/providers/detect.ts: GitHub tilgjengelig bare med GITHUB_TOKEN'
-    - 'Nye tester: tests/config.test.ts (5), tests/scripts/testCounts.test.ts (9), doctor GitHub (2)'
+    - 'src/audit.ts: hashkjede (seq fra 0, prevHash fra 64 nuller, hash = SHA-256 av linjen uten hash);
+      eldre fil fortsetter fra SHA-256 av siste rå linje; reserverte nøkler lagres som data.<nøkkel>;
+      verifyAuditFile, auditFiles; sinks med flush ved close og telemetry_export_failed bare til fil'
+    - 'CLI: audit verify [--task-id] [--file], exit 1 ved brudd; doctor og agent_doctor viser telemetry'
+    - 'src/security/quarantine.ts: git bundle create refs/heads/<gren> ^<base> via runCommand med
+      internalMutation; katalog 0700, fil 0600; quarantine_bundle, _skipped og _failed i pipelinen;
+      allowlisten tillater bundle create bare internt'
+    - 'provider_call.cliVersion fra runneren (HostRunner og DockerSandbox cacher versjonen; Gemini null)'
+    - 'src/telemetry/otlp.ts: OTEL_EXPORTER_OTLP_ENDPOINT, _LOGS_ENDPOINT, _TRACES_ENDPOINT, _HEADERS,
+      _PROTOCOL (bare http/json), _TIMEOUT, OTEL_SERVICE_NAME; rotspanen dekker alle barnespans'
+    - 'Nye tester: tests/audit.test.ts (11), tests/telemetry/otlp.test.ts (8),
+      tests/security/quarantine.test.ts (5), tests/orchestrator/quarantine.integration.test.ts (2),
+      modelCall (1), pipeline (2)'
     - 'README, README.no, RUNBOOK, RUNBOOK.no, SECURITY og .env.example oppdatert'
   verified:
-    - 'pnpm lint, format:check, typecheck, test (484 bestått, 27 hoppet over, 40 filer), build — lokalt
-      2026-12-20'
-    - 'test:counts --suite main, contract, sandbox og gitleaks mot JSON-rapportene: alle stemmer; negativ
-      kontroll (sandbox mot hovedrapporten) feiler med exit 1'
-    - 'doctor uten AGENT_ORCH_REPO_ROOT: exit 1 med "AGENT_ORCH_REPO_ROOT er ikke satt"; doctor uten
-      GITHUB_TOKEN med gh 2.89.0 installert: github available false'
-    - 'Gemini-standard: Googles avviklingsside (via søk) oppgir gemini-3.5-flash avviklet 8. oktober 2026 og
-      gemini-3.6-flash som GA-erstatning; ai.google.dev var ikke tilgjengelig fra testmiljøet'
-    - 'pnpm audit --prod --audit-level=high: ingen kjente sårbarheter'
-    - 'NOKTO_CLI_CONTRACT=1 vitest run tests/contract: 11/11 mot claude 2.1.352 og codex 0.179.0; prompten kom
-      fra stdin, og --json-schema nådde API-forespørselen uendret som input_schema for verktøyet StructuredOutput'
-    - 'NOKTO_SANDBOX_DOCKER=1 vitest run tests/sandbox: 38/38 (6 filer) mot Docker 29.9.3 og lokalt bygget
-      sandbox-image; skrivebeskyttet worktree og repo-rot, 300 000 tegn på stdin, avbrudd fjerner containeren'
-    - 'gitleaks-testene 21/21 mot gitleaks 8.28.0 (tarball kontrollert mot releasens checksums.txt);
-      gitleaks dir over alle endrede filer, med repoets konfig og med standardreglene: ingen funn'
-    - 'Røyktest gjennom DockerSandbox med ugyldige nøkler og allowlist uten leverandørverter: claude plan
-      (repo-rot skrivebeskyttet, PLAN_JSON_SCHEMA) og codex review (REVIEW_JSON_SCHEMA) startet og ble stoppet
-      av proxyen; claude avbrutt etter 2,2 s gav aborted; bare proxy-containeren igjen'
-    - 'CI på main for 9e31dfb: success på alle jobber, inkludert Sandbox (Docker) med apt-steget i
-      sandbox/Dockerfile'
-    - 'CI på PR #16 for 10abf3c: alle fire jobbene grønne; kontrakttest 11/11 og sandbox 38/38 uten
-      hoppede tester, gitleaks 8.28.0 lastet ned med SHA-256-kontroll, gitleaks-testene 21/21, ingen lekkasjer'
-    - 'CI på main for 077117c etter fletting: success på alle jobber'
+    - 'pnpm lint, format:check, typecheck, test (513 bestått, 27 hoppet over, 44 filer), build, audit --prod
+      — lokalt 2026-12-20'
+    - 'test:counts --suite main, contract, sandbox og gitleaks mot nye JSON-rapporter: alle stemmer'
+    - 'NOKTO_CLI_CONTRACT=1 vitest run tests/contract: 11/11; NOKTO_SANDBOX_DOCKER=1 vitest run tests/sandbox:
+      38/38 mot Docker 29.9.3; gitleaks-testene 21/21 mot gitleaks 8.28.0'
+    - 'Integrasjonstest med ekte git: scope-brudd gir policy_violation, grenen er slettet, bundelen ligger i
+      audit/quarantine, SHA-256 stemmer, git bundle verify går gjennom, og fetch fra bundelen inneholder den
+      blokkerte filen; auditfilen verifiseres'
+    - 'OpenTelemetry Collector contrib 0.167.0 i Docker (OTLP/HTTP på 127.0.0.1:4318, debug- og
+      fil-eksportør): direkte via AuditLog og OtlpAuditSink 4 loggposter (seq 0–3, WARN for
+      policy_violation) og 3 spans (2 provider_call med CLI-versjon og status, rotspan) under én trace-ID;
+      runTask med ekte git mot samme collector: 16 loggposter (seq 0–15) og rotspan med status Error'
+    - 'Bygget CLI: audit verify gir exit 0 på en hel fil og exit 1 med linjenummer etter én endret linje'
+    - 'doctor med OTEL_EXPORTER_OTLP_HEADERS viser bare header-navnet; OTEL_EXPORTER_OTLP_PROTOCOL=grpc gir
+      exit 1; .env.example med tomme OTEL-verdier gir ingen eksport'
+    - 'Inspeksjonen i RUNBOOK (sha256sum, git bundle verify, git fetch av refs/heads/<gren>, git log,
+      git update-ref -d) kjørt i et testrepo'
+    - 'gitleaks dir over alle endrede filer, med repoets konfig og med standardreglene: ingen funn'
+    - 'CI for PR #18 (3e9c8a0): alle fire jobbene grønne; PR #18 flettet 2026-12-22 som 312f58c'
   not_verified:
     - 'Ekte modellsvar med skjemaene: Codex --output-schema er bare tolket av CLI-en; om OpenAI strict godtar
       minItems er ukjent; Gemini responseJsonSchema med type-lister og additionalProperties er ukjent'
-    - Ekte modellkall og ende-til-ende-kjøring med alle roller i sandboxen
+    - 'Ekte modellkall og ende-til-ende-kjøring med alle roller i sandboxen; provider_call-spans fra en ekte
+      kjøring (pipelinetesten mocker modellrollene)'
     - Codex sin egen Linux-sandbox inne i containeren
     - 'Om Codex trenger chatgpt.com med API-nøkkel (den prøver å nå den)'
     - DNS fra containeren på internt nett
-    - 'apt-steget i sandbox/Dockerfile lokalt (deb.debian.org blokkert i testmiljøet; verifisert i CI)'
+    - 'OTLP mot en kommersiell mottaker med autentisering (bare lokal collector uten headere er prøvd)'
     - Rootless Docker og Docker Desktop
   remaining:
     - 'Pris for Codex og Gemini; kostnaden for et avbrutt kall registreres ikke'
     - 'Fristen gjelder per kjøring, ikke hele oppgaven på tvers av resume'
-    - 'P1-4 og P1-5'
+    - 'P1-5'
   blockers: []
-  next_action: 'Opprett PR fra nokto/intelligent-shannon-gwszpl og la CI kjøre; deretter P1-4 (revisjonsspor)'
+  next_action: 'La CI kjøre på PR-en for P1-4 fra nokto/intelligent-shannon-gwszpl; et menneske fletter;
+    deretter P1-5'
 last_session: null
 security_findings:
   - what: allowedPaths håndheves ikke strukturelt mot implementerers diff (kjent gap)
@@ -283,7 +296,15 @@ security_findings:
     status: accepted
     ref: 'SECURITY.md: Known limitations'
     since: '2026-12-20'
-updated_at: '2026-12-20T07:44:34Z'
+  - what: 'Auditloggen var uten integritetsbeskyttelse, og commitene fra et stoppet forsøk forsvant med grenen'
+    status: mitigated
+    ref: 'SECURITY.md: Audit trail'
+    since: '2026-12-20'
+  - what: 'Hashkjeden er lokal: en omskrevet hale eller fjernede siste linjer vises bare mot en ekstern kopi'
+    status: accepted
+    ref: 'SECURITY.md: Known limitations'
+    since: '2026-12-20'
+updated_at: '2026-12-22T06:29:31Z'
 sources:
   - README.md
   - RUNBOOK.md

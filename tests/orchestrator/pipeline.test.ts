@@ -44,6 +44,10 @@ vi.mock('../../src/security/gitIntegrity.js', async (importOriginal) => ({
   gitConfigDigest: vi.fn(),
   assertGitConfigUnchanged: vi.fn(),
 }));
+vi.mock('../../src/security/quarantine.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/security/quarantine.js')>()),
+  createQuarantineBundle: vi.fn(),
+}));
 vi.mock('../../src/security/baseProtection.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/security/baseProtection.js')>()),
   assertBaseBranchProtected: vi.fn(),
@@ -68,6 +72,8 @@ const { gitConfigDigest, assertGitConfigUnchanged, GitIntegrityError } =
   await import('../../src/security/gitIntegrity.js');
 const { assertBaseBranchProtected, checkBaseBranchProtection, BaseBranchProtectionError } =
   await import('../../src/security/baseProtection.js');
+const { createQuarantineBundle, QuarantineError } =
+  await import('../../src/security/quarantine.js');
 const { commitImplementation } = await import('../../src/orchestrator/commit.js');
 const { openRunner, SandboxUnavailableError } = await import('../../src/sandbox/runner.js');
 const { AuditLog } = await import('../../src/audit.js');
@@ -156,6 +162,14 @@ describe('runTask (pipeline, med mockede agent-leverandører)', () => {
 
     vi.mocked(openRunner).mockResolvedValue(fakeRunner);
     fakeRunner.close.mockResolvedValue(undefined);
+    vi.mocked(createQuarantineBundle).mockImplementation(async (_config, opts) => ({
+      path: resolve(dir, 'audit', 'quarantine', `${opts.taskId}-attempt-${opts.attempt}.bundle`),
+      sha256: 'c'.repeat(64),
+      bytes: 123,
+      branch: opts.branch,
+      head: 'b'.repeat(40),
+      base: opts.baseSha,
+    }));
     vi.mocked(commitImplementation).mockResolvedValue({ committed: true, headSha: 'b'.repeat(40) });
     vi.mocked(planTask).mockResolvedValue(plan);
     vi.mocked(validatePlan).mockResolvedValue({ approved: true, reasons: [] });
@@ -499,12 +513,54 @@ describe('runTask (pipeline, med mockede agent-leverandører)', () => {
       expect(runVerify).not.toHaveBeenCalled();
       expect(createTaskPullRequest).not.toHaveBeenCalled();
       expect(removeWorktree).toHaveBeenCalledTimes(1);
+      // S14: commitene lagres som bundle før grenen slettes.
+      expect(createQuarantineBundle).toHaveBeenCalledTimes(1);
       expect(deleteLocalBranch).toHaveBeenCalledTimes(1);
+      const bundleOrder = vi.mocked(createQuarantineBundle).mock.invocationCallOrder[0] ?? 0;
+      const deleteOrder = vi.mocked(deleteLocalBranch).mock.invocationCallOrder[0] ?? 0;
+      expect(bundleOrder).toBeLessThan(deleteOrder);
+      expect(state.attempts[0]?.failureReason).toContain('lagret i karantene');
 
       const events = new AuditLog(config.auditDir, 'pipeline-test').readAll();
       const v = events.find((e) => e.type === 'scope_violation');
       expect(v?.stage).toBe('after_implementation');
       expect(v?.violations).toEqual([{ path: '.github/workflows/ci.yml', rule: 'hard_blocked' }]);
+      expect(events.find((e) => e.type === 'quarantine_bundle')).toMatchObject({
+        branch: 'agent/x-1',
+        sha256: 'c'.repeat(64),
+      });
+    });
+
+    it('S14: feiler bundelen, beholdes grenen og feilen auditeres', async () => {
+      vi.mocked(implementTask).mockResolvedValue(okImpl);
+      vi.mocked(assertDiffWithinScope).mockRejectedValueOnce(violation);
+      vi.mocked(createQuarantineBundle).mockRejectedValueOnce(
+        new QuarantineError('git bundle create feilet (exit 128): disk full')
+      );
+      const store = new TaskStore(config.stateDir);
+      const state = await runTask({ config, store }, contract({ maxRetries: 3 }));
+
+      expect(state.phase).toBe('failed');
+      expect(deleteLocalBranch).not.toHaveBeenCalled();
+      expect(state.attempts[0]?.failureReason).toContain('grenen agent/x-1 er beholdt');
+      const events = new AuditLog(config.auditDir, 'pipeline-test').readAll();
+      expect(events.find((e) => e.type === 'quarantine_bundle_failed')).toMatchObject({
+        branch: 'agent/x-1',
+      });
+    });
+
+    it('S14: en gren uten commits utover basen har ingenting å bevare og slettes', async () => {
+      vi.mocked(implementTask).mockResolvedValue(okImpl);
+      vi.mocked(assertDiffWithinScope).mockRejectedValueOnce(violation);
+      vi.mocked(createQuarantineBundle).mockRejectedValueOnce(
+        new QuarantineError('Grenen agent/x-1 har ingen commits utover basen.', true)
+      );
+      const store = new TaskStore(config.stateDir);
+      await runTask({ config, store }, contract({ maxRetries: 3 }));
+
+      expect(deleteLocalBranch).toHaveBeenCalledTimes(1);
+      const events = new AuditLog(config.auditDir, 'pipeline-test').readAll();
+      expect(events.some((e) => e.type === 'quarantine_bundle_skipped')).toBe(true);
     });
 
     it('sjekker hvert forsøk: brudd etter en korrigering stopper oppgaven', async () => {

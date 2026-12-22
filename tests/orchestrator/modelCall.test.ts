@@ -111,6 +111,36 @@ describe('callProvider', () => {
     );
   });
 
+  it('P1-4: provider_call har CLI-versjonen fra runneren; Gemini har ingen CLI', async () => {
+    const audit = { record: vi.fn() };
+    const agentVersion = vi.fn(async (cli: string) =>
+      cli === 'codex' ? 'codex-cli 0.179.0' : null
+    );
+    const runner = {
+      kind: 'docker' as const,
+      agentBin: vi.fn(),
+      availableAgents: vi.fn(),
+      agentVersion,
+      exec: vi.fn(),
+      close: vi.fn(),
+    };
+    runMock.mockResolvedValue(emptyResponse('codex', { ok: true, model: 'm' }));
+    await callProvider(
+      { config: fakeConfig(), taskId: 't', runner, audit: audit as never },
+      'codex',
+      { role: 'review', prompt: 'p', cwd: '/wt' }
+    );
+    runMock.mockResolvedValue(emptyResponse('gemini', { ok: true, model: 'g' }));
+    await callProvider(
+      { config: fakeConfig(), taskId: 't', runner, audit: audit as never },
+      'gemini',
+      { role: 'review', prompt: 'p', cwd: '/wt' }
+    );
+    expect(audit.record.mock.calls[0]?.[2]).toMatchObject({ cliVersion: 'codex-cli 0.179.0' });
+    expect(audit.record.mock.calls[1]?.[2]).toMatchObject({ provider: 'gemini', cliVersion: null });
+    expect(agentVersion).toHaveBeenCalledTimes(1);
+  });
+
   it('sender ikke budsjett til leverandører som ikke kan håndheve det', async () => {
     runMock.mockResolvedValue(emptyResponse('codex', { ok: true }));
     await callProvider(

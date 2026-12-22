@@ -23,6 +23,7 @@ import { loadTaskContract } from '../orchestrator/contractIo.js';
 import { checkBaseBranchProtection } from '../security/baseProtection.js';
 import { inspectGitleaks } from '../security/gitleaks.js';
 import { inspectSandbox } from '../sandbox/docker.js';
+import { describeTelemetry } from '../telemetry/otlp.js';
 import type { TaskContract, TaskPlan } from '../types.js';
 
 /**
@@ -94,11 +95,13 @@ server.registerTool(
       const providers = await runDoctor(config);
       const sandbox = await inspectSandbox();
       const gitleaks = await inspectGitleaks();
-      if (!baseBranch) return textResult({ providers, sandbox, gitleaks });
+      const telemetry = describeTelemetry(config.otlp);
+      if (!baseBranch) return textResult({ providers, sandbox, gitleaks, telemetry });
       return textResult({
         providers,
         sandbox,
         gitleaks,
+        telemetry,
         baseBranchProtection: await checkBaseBranchProtection(config, baseBranch),
       });
     } catch (err) {

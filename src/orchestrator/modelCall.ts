@@ -255,10 +255,16 @@ export async function callProvider(
   const res = ctx.run ? await ctx.run.guard(call) : await call;
 
   ctx.run?.recordUsage(res);
+  // P1-4: CLI-versjonen der kallet kjørte (probet én gang per runner). Gemini har ingen CLI.
+  const cliVersion =
+    name !== 'gemini' && ctx.runner?.agentVersion !== undefined
+      ? await ctx.runner.agentVersion(name).catch(() => null)
+      : null;
   ctx.audit?.record('provider_call', ctx.taskId, {
     role: req.role,
     provider: name,
     model: res.model,
+    cliVersion,
     ok: res.ok,
     unavailable: res.unavailable,
     costUsd: res.costUsd,

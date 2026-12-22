@@ -11,7 +11,7 @@ nokto-agent doctor
 nokto-agent doctor --base-branch main
 ```
 
-`doctor` rapporterer faktisk (ikke antatt) tilgjengelighet av `claude`, `codex` og GitHub-tilgang (`GITHUB_TOKEN`). For `claude` og `codex` viser den også om installert versjon er kontrakttestet. Under `sandbox` viser den Docker-versjonen, om sandbox-imaget finnes, allowlisten for verter og `claude`- og `codex`-versjonene i imaget; når sandboxen er utilgjengelig, skriver den også en advarsel. Under `gitleaks` viser den modus (`AGENT_GITLEAKS`), binæren og versjonen; med `AGENT_GITLEAKS=required` og ingen binær skriver den en advarsel. Kjør denne først ved enhver uventet feil — de fleste driftsproblemer er en manglende eller feilkonfigurert leverandør, ikke en bug i orkestratoren.
+`doctor` rapporterer faktisk (ikke antatt) tilgjengelighet av `claude`, `codex` og GitHub-tilgang (`GITHUB_TOKEN`). For `claude` og `codex` viser den også om installert versjon er kontrakttestet. Under `sandbox` viser den Docker-versjonen, om sandbox-imaget finnes, allowlisten for verter og `claude`- og `codex`-versjonene i imaget; når sandboxen er utilgjengelig, skriver den også en advarsel. Under `gitleaks` viser den modus (`AGENT_GITLEAKS`), binæren og versjonen; med `AGENT_GITLEAKS=required` og ingen binær skriver den en advarsel. Under `telemetry` viser den om OTLP-eksporten er på, endepunktene uten spørrestreng, tjenestenavnet og navnene på headerne, aldri verdiene; den kontakter ikke mottakeren. Kjør denne først ved enhver uventet feil — de fleste driftsproblemer er en manglende eller feilkonfigurert leverandør, ikke en bug i orkestratoren.
 
 GitHub rapporteres som tilgjengelig bare når `GITHUB_TOKEN` er satt: opprettelse av pull request og sjekken av basegrenen bruker REST-API-et med det tokenet. En installert `gh` CLI vises som informasjon og brukes ikke. Tokenets rettigheter verifiseres først når det brukes. `--base-branch` sjekker grenbeskyttelsen og gir exit-kode 1 når kravene ikke er oppfylt.
 
@@ -83,6 +83,10 @@ Hemmelighetsskanningen før gjennomgang og før push har to lag: orkestratorens 
 | Symptom                                                                                                                                        | Sannsynlig årsak                                                                                                                                                         | Tiltak                                                                                                                                                                                                                                                        |
 | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `AGENT_ORCH_REPO_ROOT er ikke satt`                                                                                                            | Variabelen mangler; den har ingen standardverdi                                                                                                                          | Sett den til roten av git-repoet orkestratoren skal arbeide i, eller last `.env` med `--env-file`                                                                                                                                                             |
+| `OTEL_EXPORTER_OTLP_PROTOCOL=<x> støttes ikke`, `Ugyldig OTLP-endepunkt`, `OTLP-endepunktet ...` eller `... OTEL_EXPORTER_OTLP_HEADERS ...`    | En `OTEL_*`-innstilling er ugyldig. Alle kommandoer stopper, også `doctor`                                                                                               | Rett eller fjern variabelen. Bare `http/json`, `http(s)`-URL-er uten brukernavn eller passord, og headere som `nøkkel=verdi,...`                                                                                                                              |
+| `telemetry_export_failed` i `audit/<id>.jsonl`                                                                                                 | OTLP-mottakeren svarte ikke, fikk tidsavbrudd eller avviste forespørselen                                                                                                | Oppgaven ble ikke påvirket, og auditfilen er komplett. `lastError` viser årsaken; sjekk endepunktet, headerne og nettverket fra orkestratorens vert. Poster som feilet, sendes ikke på nytt                                                                   |
+| `audit verify` gir exit-kode 1                                                                                                                 | En linje i auditfilen er endret, fjernet, satt inn eller flyttet, eller er ikke JSON                                                                                     | Behandle det som en hendelse. Se [Auditkjede](#auditkjede)                                                                                                                                                                                                    |
+| `quarantine_bundle_failed` i `audit/<id>.jsonl`                                                                                                | Bundelen kunne ikke skrives (disk, rettigheter, ukjent base)                                                                                                             | Grenen beholdes lokalt. Undersøk den som i [Hemmelighet i karantene](#hemmelighet-i-karantene), uten å rotere noe, og slett den deretter                                                                                                                      |
 | `doctor` viser `claude`/`codex` som `available: false`                                                                                         | CLI ikke installert, eller ikke i `PATH`                                                                                                                                 | Installer CLI-en, eller sett `AGENT_CLAUDE_BIN`/`AGENT_CODEX_BIN` til full sti                                                                                                                                                                                |
 | `doctor` advarer om at versjonen ikke er kontrakttestet                                                                                        | Installert CLI avviker fra `src/providers/cliVersions.ts`                                                                                                                | Kjør `NOKTO_CLI_CONTRACT=1 pnpm exec vitest run tests/contract`. Består den, oppdater den låste versjonen                                                                                                                                                     |
 | `Basegrenen "<b>" er ikke tilstrekkelig beskyttet`                                                                                             | Ingen ruleset eller grenbeskyttelse, `GITHUB_TOKEN` mangler, eller beskyttelsen kan ikke leses                                                                           | Se [Grenbeskyttelse for basegrenen](#grenbeskyttelse-for-basegrenen)                                                                                                                                                                                          |
@@ -132,6 +136,42 @@ git branch -D agent/<id>-<forsøk>
 
 4. Kjør kontrakten på nytt med ny id når årsaken er fjernet, for eksempel en hemmelighet i en fil agenten kunne lese.
 
+## Karantenebundel
+
+Et scope-brudd, en feilet Git-integritetskontroll eller en flyttet gren stopper oppgaven som `policy_violation`. Før grenen slettes, skrives commitene fra basen til en bundle i `<auditDir>/quarantine` (`AGENT_ORCH_QUARANTINE_DIR`). Hendelsen `quarantine_bundle` i `audit/<id>.jsonl` har `path`, `sha256`, `branch`, `head` og `base`. Undersøk den fra repo-roten, der base-commiten finnes:
+
+```bash
+sha256sum <sti>
+git bundle verify <sti>
+git fetch <sti> refs/heads/<gren>:refs/quarantine/<id>
+git log -p <base>..refs/quarantine/<id>
+git update-ref -d refs/quarantine/<id>
+```
+
+1. Sjekksummen må stemme med `sha256` i hendelsen. Gjør den ikke det, er filen endret etter kjøringen: behandle det som en hendelse.
+2. Push aldri ref-en som ble hentet, og opprett aldri en pull request fra den.
+3. Behold filen så lenge hendelsen krever det; auditloggen peker på den. Slett den med `rm <sti>` når du er ferdig.
+
+En gren uten commits utover basen har ingenting å lagre (`quarantine_bundle_skipped`). Manglende uavhengig gjennomgang sletter grenen uten bundle.
+
+## Auditkjede
+
+```bash
+nokto-agent audit verify                  # alle filer i <auditDir>, også dry-run
+nokto-agent audit verify --task-id <id>
+nokto-agent audit verify --file <sti>
+```
+
+Utdata er JSON per fil: `ok`, linjetallene `lines`, `chained` og `unchained`, `head` (siste linjes hash) og `issues`, hver med linjenummer og årsak. Exit-koden er 1 når en fil feiler. En fil skrevet før kjeden fantes, har linjene uten kjede først og godkjennes likevel.
+
+Når den feiler:
+
+1. Kopier auditkatalogen og karantenekatalogen før noe annet skriver til dem.
+2. Sammenlign med OTLP-mottakeren, hvis eksporten var på: hver post har `nokto.audit.seq` og `nokto.audit.hash`. Den første linjen der de avviker, er der filen ble endret.
+3. Regn resultatet av oppgaven som ubevist. Ikke flett pull requesten før årsaken er funnet.
+
+Kjeden viser ikke linjer som er fjernet fra slutten, eller en hale som er skrevet om med nye hasher. Lagre `head` utenfor maskinen etter hver kjøring, eller ha OTLP-eksporten på, for å fange det.
+
 ## Gjenopptak
 
 `resume` fortsetter en oppgave fra lagret steg. Det gjelder en oppgave i en kjørende fase (prosessen stoppet) og en feilet oppgave med feiltype som kan gjenopptas: `provider_unavailable`, `provider_error`, `infra`, `deadline_exceeded`. `status` viser `resumable: true` for disse.
@@ -162,11 +202,11 @@ Kjøretidsdata ligger utenfor git (`.gitignore`):
 
 ```bash
 rm -rf .state      # lagret oppgavetilstand, låser og .state/dry-run
-rm -rf audit       # JSONL-auditlogger, inkludert audit/dry-run
+rm -rf audit       # JSONL-auditlogger, inkludert audit/dry-run og bundlene i audit/quarantine
 rm -rf .worktrees  # git worktrees — foretrekk "git worktree remove" fremfor rm der mulig
 ```
 
-Bruk `git worktree remove --force <sti>` fra repo-roten fremfor rå `rm -rf` på en worktree-mappe — det holder gits interne worktree-register konsistent. Ikke slett `.state` mens en kjøring pågår: der ligger låsene.
+Bruk `git worktree remove --force <sti>` fra repo-roten fremfor rå `rm -rf` på en worktree-mappe — det holder gits interne worktree-register konsistent. Ikke slett `.state` mens en kjøring pågår: der ligger låsene. Slett en karantenebundel først når hendelsen er lukket.
 
 Sandboxen fjerner containere og nettverk når oppgaven avsluttes, og fjerner rester fra samme oppgave-id neste gang den starter. Ble orkestratorprosessen drept, list og fjern resten etter label (bare når ingen oppgave kjører):
 
@@ -191,8 +231,9 @@ Bruken lagres i oppgavestatus (`usage`) og i auditloggen (`provider_call` per ka
 ## Incident-håndtering
 
 1. **Kjøring stopper uventet** — sjekk `status --task-id <id>` for `failure` (type og årsak) og siste `failureReason`, og `audit/<id>.jsonl` for full tidsstemplet hendelseshistorikk (hemmeligheter redigert).
-2. **Mistanke om endring utenfor scope** — ved scope-brudd slettes både worktreet og den lokale agentbranchen, og ingenting pushes. Hendelsene `scope_violation` i `audit/<id>.jsonl` viser stiene og reglene som ble brutt. Commitene ligger igjen som uoppnåelige objekter til `git gc` rydder dem; `git fsck --unreachable --no-reflogs` finner dem som regel.
+2. **Mistanke om endring utenfor scope** — ved scope-brudd pushes ingenting, og worktreet fjernes. Forsøkets commits lagres som en bundle før den lokale agentbranchen slettes. Hendelsene `scope_violation` i `audit/<id>.jsonl` viser stiene og reglene som ble brutt, og `quarantine_bundle` viser filen: se [Karantenebundel](#karantenebundel). Etter `quarantine_bundle_failed` ligger branchen fortsatt i det lokale repoet.
 3. **En PR ble åpnet med uønsket innhold** — lukk den på GitHub. Orkestratoren pusher aldri til `main` og merger aldri, så dette er alltid reversibelt uten å røre hovedbranchen.
 4. **En kjøring brukte `--allow-unprotected-base`** — hendelsen `base_protection_overridden` viser at kjøringen gikk uten beskyttelse og hva som manglet. Aktiver rulesetet før neste kjøring.
 5. **En kjøring brukte `--unsafe-host`** — hendelsen `sandbox_disabled` viser at agentene og verifiseringen kjørte på verten. Regn alle filer og all legitimasjon orkestratorens bruker kan lese som synlig for leverandøren, og roter det som betyr noe.
-6. **Rulle tilbake selve orkestratoren** — den skriver aldri utenfor sine egne worktrees, status- og auditkataloger under kjøring; `git revert` av commiten som introduserte den er trygt.
+6. **Auditkjeden godkjennes ikke** — se [Auditkjede](#auditkjede).
+7. **Rulle tilbake selve orkestratoren** — den skriver aldri utenfor sine egne worktrees, status- og auditkataloger under kjøring; `git revert` av commiten som introduserte den er trygt.

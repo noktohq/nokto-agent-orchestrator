@@ -1,6 +1,8 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { AuditLog } from '../audit.js';
+import { endpointLabel, OtlpAuditSink } from '../telemetry/otlp.js';
+import { createQuarantineBundle, QuarantineError } from '../security/quarantine.js';
 import { planTask } from './planner.js';
 import { validatePlan } from './validator.js';
 import {
@@ -64,19 +66,45 @@ export { TaskCancelledError } from './modelCall.js';
 export class TaskAlreadyExistsError extends TaskStoreError {}
 
 /**
+ * Hva som skjer med agentgrenen når en vakt stopper forsøket:
+ * - `branch`: grenen beholdes lokalt i karantene (mulig hemmelighet: den kopieres ikke).
+ * - `bundle`: commitene lagres som git bundle i karantenekatalogen, deretter slettes grenen
+ *   (scope-brudd, S14). Feiler bundelen, beholdes grenen.
+ * - `none`: grenen slettes (for eksempel når ingen uavhengig gjennomgang fantes).
+ */
+type AbortEvidence = 'branch' | 'bundle' | 'none';
+
+/**
  * En vakt stoppet oppgaven: scope-brudd, mulig hemmelighet i agentgrenen, en flyttet gren
  * eller ingen uavhengig gjennomgang. Ikke et vanlig mislykket forsøk: nye forsøk hjelper
- * ikke, og ingenting pushes. Med `quarantine` beholdes agentgrenen lokalt for manuell
- * gjennomgang; ellers slettes den.
+ * ikke, og ingenting pushes. `evidence` avgjør hva som skjer med agentgrenen.
  */
 class TaskAbortError extends Error {
   constructor(
     message: string,
-    readonly quarantine = false
+    readonly evidence: AbortEvidence = 'none'
   ) {
     super(message);
     this.name = 'TaskAbortError';
   }
+}
+
+/**
+ * Åpner auditloggen for én kjøring, med OTLP-eksport når den er konfigurert. Kalleren må
+ * kalle `close()` når kjøringen er ferdig.
+ */
+function openAuditLog(config: OrchestratorConfig, dir: string, taskId: string): AuditLog {
+  const otlp = config.otlp;
+  if (otlp === undefined) return new AuditLog(dir, taskId);
+  const sink = new OtlpAuditSink(otlp, taskId);
+  const audit = new AuditLog(dir, taskId, { sinks: [sink] });
+  audit.record('telemetry_export', taskId, {
+    logs: endpointLabel(otlp.logsUrl),
+    traces: endpointLabel(otlp.tracesUrl),
+    traceId: sink.traceId,
+    serviceName: otlp.serviceName,
+  });
+  return audit;
 }
 
 type GuardError = ScopeViolationError | ScopeInspectionError | GitIntegrityError;
@@ -426,34 +454,39 @@ export async function runTask(
     }
 
     const store = dryRun ? deps.store.namespace(DRY_RUN_NAMESPACE) : deps.store;
-    const audit = new AuditLog(
+    const audit = openAuditLog(
+      deps.config,
       dryRun ? resolve(deps.config.auditDir, DRY_RUN_NAMESPACE) : deps.config.auditDir,
       contract.id
     );
 
-    if (!dryRun) await preflightBaseBranch(deps.config, contract, opts, audit);
-    const runner = await openRunner(
-      deps.config,
-      contract.id,
-      { unsafeHost: opts.unsafeHost === true },
-      audit
-    );
-
     try {
-      const state: TaskState = startState ?? {
-        contract,
-        phase: 'created',
-        createdAt: nowIso(),
-        updatedAt: nowIso(),
-        attempts: [],
-        prUrl: null,
-        cancelled: false,
-        dryRun,
-      };
-      const session = new Session(deps.config, store, audit, state);
-      return await executeTask(session, runner, dryRun, opts, startState !== undefined);
+      if (!dryRun) await preflightBaseBranch(deps.config, contract, opts, audit);
+      const runner = await openRunner(
+        deps.config,
+        contract.id,
+        { unsafeHost: opts.unsafeHost === true },
+        audit
+      );
+
+      try {
+        const state: TaskState = startState ?? {
+          contract,
+          phase: 'created',
+          createdAt: nowIso(),
+          updatedAt: nowIso(),
+          attempts: [],
+          prUrl: null,
+          cancelled: false,
+          dryRun,
+        };
+        const session = new Session(deps.config, store, audit, state);
+        return await executeTask(session, runner, dryRun, opts, startState !== undefined);
+      } finally {
+        await runner.close();
+      }
     } finally {
-      await runner.close();
+      await audit.close();
     }
   } finally {
     lock.release();
@@ -742,6 +775,57 @@ function finishAndFail(
 }
 
 /**
+ * S14: lagrer agentgrenens commits som git bundle i karantenekatalogen og sletter deretter
+ * grenen. Feiler bundelen, beholdes grenen. Har grenen ingen commits utover basen, finnes
+ * ingenting å bevare, og grenen slettes. Returnerer en setning til feilårsaken.
+ */
+async function quarantineBranch(
+  session: Session,
+  attempt: TaskAttempt,
+  worktree: WorktreeHandle
+): Promise<string> {
+  const { config, audit } = session;
+  const branch = worktree.branch;
+  const baseSha = worktree.baseSha ?? session.state.security?.baseSha;
+  try {
+    if (baseSha === undefined) throw new QuarantineError('Base-commiten er ukjent.');
+    const bundle = await createQuarantineBundle(config, {
+      taskId: session.id,
+      attempt: attempt.attempt,
+      branch,
+      baseSha,
+    });
+    audit.record('quarantine_bundle', session.id, {
+      attempt: attempt.attempt,
+      path: bundle.path,
+      sha256: bundle.sha256,
+      bytes: bundle.bytes,
+      branch: bundle.branch,
+      head: bundle.head,
+      base: bundle.base,
+    });
+    await deleteLocalBranch(config, branch).catch(() => undefined);
+    return ` Commitene er lagret i karantene: ${bundle.path}.`;
+  } catch (err) {
+    if (err instanceof QuarantineError && err.empty) {
+      audit.record('quarantine_bundle_skipped', session.id, {
+        attempt: attempt.attempt,
+        branch,
+        reason: err.message,
+      });
+      await deleteLocalBranch(config, branch).catch(() => undefined);
+      return '';
+    }
+    audit.record('quarantine_bundle_failed', session.id, {
+      attempt: attempt.attempt,
+      branch,
+      reason: message(err),
+    });
+    return ` Bundelen kunne ikke lages; grenen ${branch} er beholdt lokalt i karantene.`;
+  }
+}
+
+/**
  * Et forsøk ble stoppet av en feil (ikke et vanlig mislykket forsøk).
  *
  * - Vakt (policy_violation): forsøket avsluttes, worktreet fjernes, og grenen slettes eller
@@ -763,9 +847,14 @@ async function stopAttempt(
   await removeWorktree(config, worktree).catch(() => undefined);
 
   if (kind === 'policy_violation') {
-    const quarantine = err instanceof TaskAbortError && err.quarantine;
-    if (!quarantine) await deleteLocalBranch(config, worktree.branch).catch(() => undefined);
-    return finishAndFail(session, attempt, kind, reason);
+    const evidence = err instanceof TaskAbortError ? err.evidence : 'none';
+    let note = '';
+    if (evidence === 'bundle') {
+      note = await quarantineBranch(session, attempt, worktree);
+    } else if (evidence === 'none') {
+      await deleteLocalBranch(config, worktree.branch).catch(() => undefined);
+    }
+    return finishAndFail(session, attempt, kind, reason + note);
   }
   if (RESUMABLE_FAILURES.has(kind) && attempt.headSha !== undefined) {
     attempt.failureReason = null;
@@ -866,7 +955,8 @@ async function openCommittedWorktree(
     const head = await worktreeHead(path);
     if (head !== headSha) {
       throw new TaskAbortError(
-        `Worktreet ${path} står på ${head ?? 'ukjent commit'}, ikke på commiten orkestratoren laget (${headSha}).`
+        `Worktreet ${path} står på ${head ?? 'ukjent commit'}, ikke på commiten orkestratoren laget (${headSha}).`,
+        'bundle'
       );
     }
     handle = { path, branch };
@@ -874,7 +964,7 @@ async function openCommittedWorktree(
     try {
       handle = await attachWorktree(config, branch, path, headSha);
     } catch (err) {
-      if (err instanceof BranchMovedError) throw new TaskAbortError(err.message);
+      if (err instanceof BranchMovedError) throw new TaskAbortError(err.message, 'bundle');
       throw err;
     }
   }
@@ -956,7 +1046,7 @@ async function runAttemptSteps(
         stage: 'after_implementation',
         ...scopeAuditData(err),
       });
-      throw new TaskAbortError(`Scope-vakt: ${err.message}`);
+      throw new TaskAbortError(`Scope-vakt: ${err.message}`, 'bundle');
     }
     attempt.step = 'committed';
     session.persist();
@@ -1009,11 +1099,12 @@ async function guardCommit(
       stage: 'after_implementation',
       ...scopeAuditData(err),
     });
-    throw new TaskAbortError(`Scope-vakt: ${err.message}`);
+    throw new TaskAbortError(`Scope-vakt: ${err.message}`, 'bundle');
   }
   if (attempt.headSha !== undefined && scope.headSha !== attempt.headSha) {
     throw new TaskAbortError(
-      `Agentgrenen ${worktree.branch} står på ${scope.headSha}, ikke på commiten orkestratoren laget (${attempt.headSha}).`
+      `Agentgrenen ${worktree.branch} står på ${scope.headSha}, ikke på commiten orkestratoren laget (${attempt.headSha}).`,
+      'bundle'
     );
   }
   audit.record('scope_check_passed', contract.id, {
@@ -1044,7 +1135,7 @@ async function guardCommit(
       });
       throw new TaskAbortError(
         `${err.message} Grenen ${worktree.branch} er beholdt lokalt i karantene.`,
-        true
+        'branch'
       );
     }
     if (!isScopeError(err)) throw err;
@@ -1053,7 +1144,7 @@ async function guardCommit(
       stage: 'secret_scan',
       ...scopeAuditData(err),
     });
-    throw new TaskAbortError(`Hemmelighetsskanning: ${err.message}`);
+    throw new TaskAbortError(`Hemmelighetsskanning: ${err.message}`, 'bundle');
   }
   return scope;
 }
@@ -1183,8 +1274,8 @@ async function publishAttempt(
         stage: 'before_push',
         ...scopeAuditData(err),
       });
-      await deleteLocalBranch(config, worktree.branch).catch(() => undefined);
-      return finishPublishFailure(session, attempt, `Scope-vakt før push: ${err.message}`);
+      const note = await quarantineBranch(session, attempt, worktree);
+      return finishPublishFailure(session, attempt, `Scope-vakt før push: ${err.message}${note}`);
     }
     if (err instanceof TaskCancelledError || err instanceof DeadlineExceededError) {
       return session.fail(classifyFailure(err), message(err));
@@ -1284,15 +1375,19 @@ export async function publishTask(
     if (digest === undefined) {
       throw new TaskStoreError(`Oppgave "${taskId}" mangler fingeravtrykk av git-konfigurasjonen.`);
     }
-    const audit = new AuditLog(deps.config.auditDir, taskId);
-    const session = new Session(deps.config, deps.store, audit, state);
-    audit.record('publish_requested', taskId, { attempt: attempt.attempt });
-    await preflightBaseBranch(deps.config, state.contract, opts, audit);
-    await assertGitConfigUnchanged(deps.config, digest);
-    const worktree = await reopenSucceeded(session, attempt);
-    const plan = attempt.plan ?? state.approvedPlan?.plan;
-    if (!plan) throw new TaskStoreError(`Oppgave "${taskId}" mangler lagret plan.`);
-    return await publishAttempt(session, null, attempt, plan, worktree, digest);
+    const audit = openAuditLog(deps.config, deps.config.auditDir, taskId);
+    try {
+      const session = new Session(deps.config, deps.store, audit, state);
+      audit.record('publish_requested', taskId, { attempt: attempt.attempt });
+      await preflightBaseBranch(deps.config, state.contract, opts, audit);
+      await assertGitConfigUnchanged(deps.config, digest);
+      const worktree = await reopenSucceeded(session, attempt);
+      const plan = attempt.plan ?? state.approvedPlan?.plan;
+      if (!plan) throw new TaskStoreError(`Oppgave "${taskId}" mangler lagret plan.`);
+      return await publishAttempt(session, null, attempt, plan, worktree, digest);
+    } finally {
+      await audit.close();
+    }
   } finally {
     lock.release();
   }
