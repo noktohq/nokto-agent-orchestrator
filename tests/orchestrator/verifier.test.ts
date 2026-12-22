@@ -90,7 +90,7 @@ describe('runVerify (ekte kommandokjøring på verten)', () => {
     codexSandbox: 'workspace-write' as const,
     codexTimeoutSec: 1800,
     geminiApiKey: undefined,
-    geminiModel: 'gemini-3.5-flash',
+    geminiModel: 'gemini-3.6-flash',
     geminiTimeoutSec: 600,
     githubToken: undefined,
     githubApiBase: 'https://api.github.com',

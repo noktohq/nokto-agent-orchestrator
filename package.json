@@ -24,6 +24,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:counts": "tsx scripts/testCounts.ts",
     "cli": "tsx src/cli.ts",
     "mcp": "tsx src/mcp/server.ts"
   },

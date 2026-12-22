@@ -8,6 +8,39 @@ Each task is planned, validated, implemented in an isolated Git worktree, review
 
 The system is built and used in production by [Nokto](https://nokto.no). Missing providers are reported as unavailable, failing tests stop the run when `testRequirements.mustPass` is true (the default), and model output that cannot be parsed is treated as an error.
 
+## Guarantees and non-guarantees
+
+Each guarantee names the tests that prove it. CI runs them on every pull request and every push to `main`, and fails when the test counts in this README differ from the run (`scripts/testCounts.ts`).
+
+| Guarantee                                                                                                                                                                            | Proven by                                                                                                                                                           |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pushes reach only branches under the agent prefix, never `main`, `master`, the base branch or the repository's default branch, and never with force                                  | [allowlist](tests/security/allowlist.test.ts), [push policy](tests/security/pushPolicy.test.ts)                                                                     |
+| `run` and `resume` stop before planning unless the base branch requires a pull request with an approval and blocks force-push. A missing token or unreadable protection fails closed | [base protection](tests/security/baseProtection.test.ts), [pipeline](tests/orchestrator/pipeline.test.ts)                                                           |
+| Only files within the contract's scope reach a pull request. Every commit and the working tree are checked before review and again before push                                       | [scope](tests/security/scope.test.ts), [scope with git](tests/security/scope.git.test.ts), [push against a local remote](tests/orchestrator/pr.integration.test.ts) |
+| The pushed commit is exactly the one that was checked. A change after the check, a changed Git config or a base missing from the remote stops the push                               | [push against a local remote](tests/orchestrator/pr.integration.test.ts), [Git integrity](tests/security/gitIntegrity.test.ts)                                      |
+| Text that matches a known secret format in the plan, a commit (patch, message, author) or the pull-request text stops the task before push                                           | [secret scan](tests/security/secretScan.test.ts), [gitleaks layer](tests/security/gitleaks.test.ts), [pull request](tests/orchestrator/pr.test.ts)                  |
+| Agents run in a container without host credentials or the orchestrator's environment, reach only allowlisted hosts through the egress proxy, and cannot commit or push               | [Docker integration](tests/sandbox/docker.integration.test.ts), [egress proxy](tests/sandbox/egressProxy.test.ts), [environment](tests/sandbox/env.test.ts)         |
+| Without Docker, a task stops unless `--unsafe-host` is given, and that choice is audited                                                                                             | [runner](tests/sandbox/runner.test.ts)                                                                                                                              |
+| Verification runs only binaries on the allowlist, with an allowlisted environment and without the orchestrator's secrets                                                             | [verifier](tests/orchestrator/verifier.test.ts), [allowlist](tests/security/allowlist.test.ts)                                                                      |
+| A review approves only with valid structured output. A critical or major finding blocks; a missing, malformed or ambiguous answer rejects                                            | [reviewer](tests/orchestrator/reviewer.test.ts), [structured output](tests/providers/provider.test.ts)                                                              |
+| When the implementer also reviews, an independent secondary review is required. Without an available reviewer the task stops; it is never approved by default                        | [secondary review](tests/orchestrator/secondaryReviewer.test.ts), [pipeline](tests/orchestrator/pipeline.test.ts)                                                   |
+| The task deadline and `cancel` stop the running call and its whole process group. A spent budget stops the next model call                                                           | [model calls](tests/orchestrator/modelCall.test.ts), [process control](tests/providers/exec.test.ts), [resume and cancel](tests/orchestrator/resume.test.ts)        |
+| `resume` continues from the stored step. An interrupted attempt does not use up an implementation attempt                                                                            | [resume and cancel](tests/orchestrator/resume.test.ts)                                                                                                              |
+| `doctor` reports what it finds and assumes nothing. GitHub counts as available only with `GITHUB_TOKEN`                                                                              | [doctor](tests/integration/providers.integration.test.ts)                                                                                                           |
+| The orchestrator works only in a repository it was pointed to. Without `AGENT_ORCH_REPO_ROOT` every command stops                                                                    | [config](tests/config.test.ts)                                                                                                                                      |
+
+Not guaranteed:
+
+- **That the change is correct.** Passing verification proves only what the task's own test commands cover. Reviews are model judgements.
+- **That every secret is found.** Both scan layers know only their rules. A secret in an unknown format, or split across lines or files, passes.
+- **That nothing leaves through allowed hosts.** The provider key is readable by the agent, and the provider APIs are on the allowlist. DNS from the container as a channel is ukjent.
+- **A complete cost limit.** The budget prices only Claude. Codex and Gemini calls are counted but not priced, and a call stopped by timeout, deadline or cancellation records no cost. The deadline does not span `resume`.
+- **A tamper-evident audit log.** The audit log is append-only JSONL without integrity protection.
+- **Isolation with `--unsafe-host`.** The agents then run as the orchestrator's OS user with its files and network.
+- **Behaviour against real models.** The suite runs against mocks, stubs and the real CLIs without credentials. An end-to-end run with real model calls has not been verified.
+
+See [SECURITY.md](SECURITY.md#known-limitations) for the full list.
+
 ## Workflow
 
 1. **Planning**
@@ -127,14 +160,15 @@ pytest
 
 - Node.js 20 or later
 - pnpm 9
+- `AGENT_ORCH_REPO_ROOT`: the root of the Git repository the orchestrator works in. A relative path is resolved from the working directory. There is no default: without it every command stops, `doctor` included
 - Docker, with the daemon on the same host as the orchestrator, and the sandbox image with [`claude`](https://docs.claude.com/claude-code) and [`codex`](https://developers.openai.com/codex) for all agent roles and verification:
   ```bash
   docker build -t nokto-agent-sandbox:latest sandbox/
   ```
   In the sandbox the CLIs authenticate through environment variables only: `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) for Claude, `CODEX_API_KEY` or `OPENAI_API_KEY` for Codex. `~/.claude` and `~/.codex` on the host are not mounted. Without Docker, `run`, `resume`, `plan`, `dry-run`, `review` and `verify` need `--unsafe-host`, and then the CLIs must be installed and authenticated on the host
 - [gitleaks](https://github.com/gitleaks/gitleaks) 8 on `PATH` (or `AGENT_GITLEAKS_BIN`) for the second secret-scan layer. Without it the layer is skipped (`AGENT_GITLEAKS=auto`, the default); `AGENT_GITLEAKS=required` stops the task instead. Tested with 8.28.0
-- `GEMINI_API_KEY` if Google Gemini should be available for code review and secondary review — called directly through the official [Google GenAI SDK](https://github.com/googleapis/js-genai) (`@google/genai`), with the model configurable through `GEMINI_MODEL` (default `gemini-3.5-flash`)
-- `GITHUB_TOKEN` for `run` and `resume`: it is used to verify the base-branch protection (read access to the repository; classic branch protection also needs Administration: read) and to create pull requests. Without it, `run` stops unless `--allow-unprotected-base` is given
+- `GEMINI_API_KEY` if Google Gemini should be available for code review and secondary review — called directly through the official [Google GenAI SDK](https://github.com/googleapis/js-genai) (`@google/genai`), with the model configurable through `GEMINI_MODEL` (default `gemini-3.6-flash`)
+- `GITHUB_TOKEN` for `run` and `resume`: it is used to verify the base-branch protection (read access to the repository; classic branch protection also needs Administration: read) and to create pull requests. Without it, `run` stops unless `--allow-unprotected-base` is given. The `gh` CLI is not used: `doctor` reports GitHub as available only when `GITHUB_TOKEN` is set
 
 Codex is optional. Claude can be used as the only implementer by specifying:
 
@@ -178,7 +212,12 @@ cp .env.example .env
 pnpm run build
 ```
 
-`.env.example` contains safe default values.
+`.env.example` lists every variable with safe default values. The orchestrator does not read `.env` itself. Load it explicitly, or export the variables:
+
+```bash
+node --env-file=.env dist/cli.js doctor
+pnpm exec tsx --env-file=.env src/cli.ts doctor
+```
 
 ### Installation from GitHub with npm
 
@@ -331,7 +370,7 @@ Run the complete validation chain:
 pnpm run lint && pnpm run format:check && pnpm run typecheck && pnpm run test && pnpm run build
 ```
 
-The suite has 495 tests in 38 files: 468 pass and 27 are skipped because they need real provider binaries, Docker, a real gitleaks binary or paid calls.
+The suite has 511 tests in 40 files: 484 pass and 27 are skipped because they need real provider binaries, Docker, a real gitleaks binary or paid calls.
 
 The worktree-isolation and verification tests use real Git repositories in temporary directories, not mocks.
 
@@ -367,7 +406,7 @@ Directly observed by running the commands below against this repository:
 | `pnpm run lint`                                   | Clean (ESLint)                                            |
 | `pnpm run format:check`                           | Clean (Prettier)                                          |
 | `pnpm run typecheck`                              | Clean (`tsc --noEmit`)                                    |
-| `pnpm run test`                                   | 468 passed, 27 skipped (38 test files)                    |
+| `pnpm run test`                                   | 484 passed, 27 skipped (40 test files)                    |
 | CLI contract test (claude 2.1.352, codex 0.179.0) | 11 passed                                                 |
 | Sandbox tests with Docker 29.9.3                  | 38 passed (6 files, 11 against real Docker)               |
 | gitleaks tests against gitleaks 8.28.0            | 21 passed                                                 |
@@ -402,7 +441,7 @@ pnpm run build
 Check which providers are actually available in your environment:
 
 ```bash
-pnpm run cli -- doctor
+AGENT_ORCH_REPO_ROOT=. pnpm run cli -- doctor
 ```
 
 Each provider is reported independently and the orchestrator only uses what `doctor` finds. To run the example task with only some providers available:
@@ -412,8 +451,9 @@ Each provider is reported independently and the orchestrator only uses what `doc
 - `run` needs `GITHUB_TOKEN` to verify the base-branch protection. Without a token, `run` stops before planning. With `--allow-unprotected-base`, the run continues, pull-request creation is skipped (never simulated), and the run ends in phase `completed` instead of `pr_created`.
 
 ```bash
-export GEMINI_API_KEY=...              # from Google AI Studio — never commit it
-export GEMINI_MODEL=gemini-3.5-flash   # optional, this is the default
+export AGENT_ORCH_REPO_ROOT=/path/to/repo   # required: the repository the task changes
+export GEMINI_API_KEY=...                   # from Google AI Studio — never commit it
+export GEMINI_MODEL=gemini-3.6-flash        # optional, this is the default
 pnpm run cli -- run --task tasks/example.yaml
 ```
 
@@ -422,7 +462,7 @@ Environment variables for the Gemini provider:
 | Variable                   | Purpose                                                                        |
 | -------------------------- | ------------------------------------------------------------------------------ |
 | `GEMINI_API_KEY`           | Enables the Gemini provider (code review and secondary review)                 |
-| `GEMINI_MODEL`             | Gemini model id, default `gemini-3.5-flash` — exact model ids change over time |
+| `GEMINI_MODEL`             | Gemini model id, default `gemini-3.6-flash` — exact model ids change over time |
 | `AGENT_GEMINI_TIMEOUT_SEC` | Timeout in seconds per Gemini call, default 600                                |
 
 ## Cost control

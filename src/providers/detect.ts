@@ -99,17 +99,20 @@ export async function runDoctor(config: OrchestratorConfig): Promise<DoctorRepor
       : 'GEMINI_API_KEY er ikke satt. Gemini kan ikke brukes til kodegjennomgang/sekundær kontroll før nøkkelen finnes i miljøet.',
   });
 
+  // F4: orkestratoren bruker bare REST-API-et med GITHUB_TOKEN (github.ts). gh CLI
+  // rapporteres som informasjon, men gjør ikke GitHub tilgjengelig.
   const gh = await probeVersion('gh', ['--version'], config.repoRoot);
-  const githubAvailable = gh.available || config.githubToken !== undefined;
+  const githubAvailable = config.githubToken !== undefined;
+  const ghNote = gh.available
+    ? `gh CLI funnet (${gh.version ?? 'ukjent versjon'}), men brukes ikke av orkestratoren.`
+    : 'gh CLI ikke funnet; den brukes ikke av orkestratoren.';
   reports.push({
     provider: 'github',
     available: githubAvailable,
     version: gh.version,
-    detail: gh.available
-      ? `gh CLI funnet: ${gh.version ?? ''}`
-      : config.githubToken
-        ? 'gh CLI ikke funnet — bruker GitHub REST API via GITHUB_TOKEN'
-        : 'Verken gh CLI eller GITHUB_TOKEN er tilgjengelig. GitHub-laget (branch/PR/labels) er utilgjengelig.',
+    detail: githubAvailable
+      ? `GITHUB_TOKEN er satt — bruker GitHub REST API (${config.githubApiBase}). Tokenets rettigheter verifiseres først ved faktisk kall. ${ghNote}`
+      : `GITHUB_TOKEN er ikke satt. Sjekken av basegrenen og opprettelse av pull request krever den. ${ghNote}`,
   });
 
   return reports;

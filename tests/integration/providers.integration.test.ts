@@ -36,7 +36,7 @@ function testConfig(): OrchestratorConfig {
     codexSandbox: 'workspace-write',
     codexTimeoutSec: 120,
     geminiApiKey: process.env.GEMINI_API_KEY,
-    geminiModel: 'gemini-3.5-flash',
+    geminiModel: 'gemini-3.6-flash',
     geminiTimeoutSec: 120,
     githubToken: undefined,
     githubApiBase: 'https://api.github.com',
@@ -64,6 +64,23 @@ describe('runDoctor (ekte probe, ingen mocking)', () => {
     if (process.env.GEMINI_API_KEY) {
       expect(gemini?.detail).not.toContain(process.env.GEMINI_API_KEY);
     }
+  });
+});
+
+describe('runDoctor: GitHub (F4)', () => {
+  it('er utilgjengelig uten GITHUB_TOKEN, også når gh CLI finnes', async () => {
+    const report = await runDoctor({ ...testConfig(), githubToken: undefined });
+    const github = report.find((r) => r.provider === 'github');
+    expect(github?.available).toBe(false);
+    expect(github?.detail).toContain('GITHUB_TOKEN er ikke satt');
+  });
+
+  it('er tilgjengelig med GITHUB_TOKEN, uten å lekke tokenet', async () => {
+    const token = 'test-' + 'x'.repeat(8);
+    const report = await runDoctor({ ...testConfig(), githubToken: token });
+    const github = report.find((r) => r.provider === 'github');
+    expect(github?.available).toBe(true);
+    expect(github?.detail).not.toContain(token);
   });
 });
 

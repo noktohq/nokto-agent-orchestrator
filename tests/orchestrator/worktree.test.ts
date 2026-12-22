@@ -72,7 +72,7 @@ describe('worktree-isolasjon (ekte git)', () => {
       codexSandbox: 'workspace-write',
       codexTimeoutSec: 1800,
       geminiApiKey: undefined,
-      geminiModel: 'gemini-3.5-flash',
+      geminiModel: 'gemini-3.6-flash',
       geminiTimeoutSec: 600,
       githubToken: undefined,
       githubApiBase: 'https://api.github.com',
