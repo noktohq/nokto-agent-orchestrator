@@ -4,9 +4,9 @@ schema_version: 1
 project: nokto-agent-orchestrator — agentisk kodeleveranse via PR
 repo: noktohq/nokto-agent-orchestrator
 state: active
-phase: v1 i bruk; P0 og P1-1 til P1-4, P1-6 og P1-7 ferdig etter revisjon desember 2026; P1-5 gjenstår
-now: 'P1-4 (revisjonsspor) ferdig på 66d1abf; PR #18 (P1-6 og P1-7 rest) flettet som 312f58c; P1-4 i egen
-  PR mot main, venter på CI og menneskelig fletting'
+phase: v1 i bruk; P0 og P1-1 til P1-4, P1-6 og P1-7 flettet til main etter revisjon desember 2026; P1-5 gjenstår
+now: 'P1-4 flettet som 07d0852 (PR #19) og P1-6/P1-7 rest som 312f58c (PR #18); CI og deploy grønne på main.
+  Neste: P1-5'
 next:
   - 'Verifiser med ekte modellkall: strukturert output med skjemaene (Codex --output-schema i OpenAI strict,
     blant annet minItems; Gemini responseJsonSchema med type-lister og additionalProperties), Codex sin egen
@@ -23,7 +23,8 @@ next:
     tillater minimatch 11
 waiting:
   - 'Eier aktiverer ruleset på main (Settings → Rules: PR med minst 1 godkjenning, Block force pushes).
-    Preflight stopper run/resume mot main til dette er gjort; verifiser med doctor --base-branch main'
+    Preflight stopper run/resume mot main til dette er gjort; verifiser med doctor --base-branch main.
+    Sjekket 2026-12-26: ingen rulesets, og main har ingen klassisk grenbeskyttelse'
 blockers: []
 decisions_needed: []
 done:
@@ -32,15 +33,16 @@ done:
       provider_call; OTLP/HTTP JSON-eksport av auditlinjer som loggposter og provider_call som spans;
       doctor og agent_doctor viser telemetri med bare header-navn'
     at: '2026-12-20'
-    evidence: 'commit 66d1abf; vitest 44 filer, 513 bestått, 27 hoppet over; OTLP mot OpenTelemetry
-      Collector contrib 0.167.0 i Docker: loggposter og spans under én trace-ID'
+    evidence: 'PR #19, merge-commit 07d0852 på main; CI grønn (validate, cli-contract, sandbox, security) og
+      deploy grønn; vitest 44 filer, 513 bestått, 27 hoppet over; OTLP mot OpenTelemetry Collector contrib
+      0.167.0 i Docker: loggposter og spans under én trace-ID'
   - what: 'P1-6 rest: scripts/testCounts.ts sammenligner testtallene i README.md og README.no.md med Vitests
       JSON-rapport i alle fire CI-jobbene (main, contract, sandbox, gitleaks; de tre siste uten hoppede tester);
       tabell over garantier og ikke-garantier med lenke til testene. P1-7 rest: doctor melder GitHub bare med
       GITHUB_TOKEN (F4), AGENT_ORCH_REPO_ROOT påkrevd uten standardverdi (T16), Gemini-standard
       gemini-3.6-flash (T10), .env lastes ikke automatisk og er dokumentert'
     at: '2026-12-20'
-    evidence: 'grenen nokto/intelligent-shannon-gwszpl, commit c802d30; vitest 40 filer, 484 bestått,
+    evidence: 'PR #18, merge-commit 312f58c på main; CI og deploy grønne; vitest 40 filer, 484 bestått,
       27 hoppet over; kontrakttest 11/11; sandbox 38/38 mot Docker 29.9.3; gitleaks-tester 21/21 mot
       gitleaks 8.28.0; test:counts grønn for alle fire suitene'
   - what: 'P1 etter revisjon: leverandørgrensesnitt med ModelProvider og registry, prompt via stdin, JSON-skjema
@@ -157,6 +159,21 @@ milestones:
     status: done
     date: '2026-12-20'
     evidence: 'PR #16, merge-commit 077117c på main'
+  - id: p1-4
+    title: 'P1-4 etter revisjon: revisjonsspor (hashkjede, karantenebundel, CLI-versjon, OTLP)'
+    status: done
+    date: '2026-12-22'
+    evidence: 'PR #19, merge-commit 07d0852 på main'
+  - id: p1-6
+    title: 'P1-6 etter revisjon: testtall fra CI og garantitabell'
+    status: done
+    date: '2026-12-22'
+    evidence: 'PR #18, merge-commit 312f58c på main'
+  - id: p1-7
+    title: 'P1-7 etter revisjon: doctor, påkrevd repo-rot og Gemini-standard'
+    status: done
+    date: '2026-12-22'
+    evidence: 'PR #18, merge-commit 312f58c på main'
 environment:
   runtime: Node 20+, pnpm 9; Docker og sandbox-image med claude og codex (sandbox/Dockerfile); gitleaks 8
     valgfritt (AGENT_GITLEAKS); GEMINI_API_KEY valgfritt; claude/codex på verten bare med --unsafe-host
@@ -166,11 +183,11 @@ environment:
 production_status: unknown
 production_note: deploy/cloudrun finnes; om Cloud Run-tjenesten kjører nå er ukjent.
 branch: main
-last_verified_commit: 077117c
+last_verified_commit: 07d0852
 last_checkpoint:
-  at: '2026-12-20'
-  branch: nokto/intelligent-shannon-gwszpl
-  commit: 66d1abf
+  at: '2026-12-26'
+  branch: main
+  commit: 07d0852
   dirty: false
   done:
     - 'src/audit.ts: hashkjede (seq fra 0, prevHash fra 64 nuller, hash = SHA-256 av linjen uten hash);
@@ -206,7 +223,9 @@ last_checkpoint:
     - 'Inspeksjonen i RUNBOOK (sha256sum, git bundle verify, git fetch av refs/heads/<gren>, git log,
       git update-ref -d) kjørt i et testrepo'
     - 'gitleaks dir over alle endrede filer, med repoets konfig og med standardreglene: ingen funn'
-    - 'CI for PR #18 (3e9c8a0): alle fire jobbene grønne; PR #18 flettet 2026-12-22 som 312f58c'
+    - 'CI for PR #18 (3e9c8a0) og PR #19 (21985af): alle fire jobbene grønne; for PR #19 stemmer testtallene i
+      README i alle fire (main 513/27/44, contract 11, sandbox 38, gitleaks 21)'
+    - 'CI på main for 312f58c og 07d0852 etter fletting: success på alle jobber, også deploy'
   not_verified:
     - 'Ekte modellsvar med skjemaene: Codex --output-schema er bare tolket av CLI-en; om OpenAI strict godtar
       minItems er ukjent; Gemini responseJsonSchema med type-lister og additionalProperties er ukjent'
@@ -222,8 +241,7 @@ last_checkpoint:
     - 'Fristen gjelder per kjøring, ikke hele oppgaven på tvers av resume'
     - 'P1-5'
   blockers: []
-  next_action: 'La CI kjøre på PR-en for P1-4 fra nokto/intelligent-shannon-gwszpl; et menneske fletter;
-    deretter P1-5'
+  next_action: 'P1-5: testdekning for CLI og MCP, og planlagt ende-til-ende-røyktest mot testrepo'
 last_session: null
 security_findings:
   - what: allowedPaths håndheves ikke strukturelt mot implementerers diff (kjent gap)
@@ -304,7 +322,7 @@ security_findings:
     status: accepted
     ref: 'SECURITY.md: Known limitations'
     since: '2026-12-20'
-updated_at: '2026-12-22T06:29:31Z'
+updated_at: '2026-12-26T12:07:08Z'
 sources:
   - README.md
   - RUNBOOK.md
