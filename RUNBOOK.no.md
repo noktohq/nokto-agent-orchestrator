@@ -238,7 +238,7 @@ Jobben hoppes over til repovariabelen `E2E_REPO` er satt.
 
 Oppsett, én gang:
 
-1. Lag et privat testrepo. Kopier `e2e/test-repo/scripts/e2e-check.mjs` fra dette repoet til `scripts/e2e-check.mjs` på basegrenen der. Det er testkommandoen i oppgaven.
+1. Lag et testrepo. Det må være offentlig med mindre kontoen har et betalt GitHub-abonnement: uten det gir GitHub verken rulesets eller grenbeskyttelse i private repoer, og steg 2 lar seg ikke gjøre. Repoet inneholder bare testkommandoen og test-PR-ene, ingen hemmeligheter. Kopier `e2e/test-repo/scripts/e2e-check.mjs` fra dette repoet til `scripts/e2e-check.mjs` på basegrenen der. Det er testkommandoen i oppgaven.
 2. Beskytt basegrenen som i [Grenbeskyttelse for basegrenen](#grenbeskyttelse-for-basegrenen). Uten beskyttelse stopper røyktesten før planlegging.
 3. Lag et finmasket token bare for testrepoet, med Contents, Pull requests og Issues satt til lese og skrive. Eieren skal ikke stå på unntakslisten i regelsettet.
 4. I dette repoet: Settings → Environments → New environment `e2e-smoke`, med hemmelighetene `E2E_GITHUB_TOKEN` (tokenet), `E2E_ANTHROPIC_API_KEY` og `E2E_OPENAI_API_KEY`.

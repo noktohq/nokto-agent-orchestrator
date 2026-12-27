@@ -76,7 +76,14 @@ describe('TaskRun', () => {
   });
 
   it('P1-2: når samlet kjøretid er kortere enn fristen, stopper den kallet som kjører', async () => {
-    const run = taskRun({ timeoutMinutes: 10, maxTotalMinutes: 1, priorActiveMs: 59_970 });
+    // Klokken står stille: en timer kan gå av før Date.now() har nådd fristen. Tiden skal likevel
+    // regnes som brukt opp.
+    const run = taskRun({
+      timeoutMinutes: 10,
+      maxTotalMinutes: 1,
+      priorActiveMs: 59_970,
+      now: () => 0,
+    });
     await expect(run.guard(new Promise(() => undefined))).rejects.toBeInstanceOf(
       BudgetExceededError
     );
