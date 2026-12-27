@@ -5,9 +5,9 @@ project: nokto-agent-orchestrator — agentisk kodeleveranse via PR
 repo: noktohq/nokto-agent-orchestrator
 state: active
 phase: v1 i bruk; P0 og P1-1 til P1-7 flettet til main etter revisjon desember 2026
-now: 'PR #22 (P1-5) flettet som ba41565; CI og Pages-deploy grønne på main. Nettsidens testtall og OG-bilde
-  oppdatert på 2257d63 i ny PR mot main, venter på CI og menneskelig fletting. Røyktesten har ikke kjørt:
-  testrepo og hemmeligheter mangler'
+now: 'PR #22 (P1-5) flettet som ba41565 og PR #23 (testtall på nettsiden) som 0a9122f; CI og Pages-deploy
+  grønne på main, og den publiserte siden og OG-bildet viser 623 tester, 596 bestått og 90,86 % linjedekning.
+  Røyktesten har ikke kjørt: eier må sette opp testrepo og hemmeligheter'
 next:
   - 'Verifiser med ekte modellkall: strukturert output med skjemaene (Codex --output-schema i OpenAI strict,
     blant annet minItems; Gemini responseJsonSchema med type-lister og additionalProperties), Codex sin egen
@@ -31,6 +31,14 @@ waiting:
 blockers: []
 decisions_needed: []
 done:
+  - what: 'Nettside etter P1-5: docs/social-preview.png med 623 tester, 596 bestått, 27 hoppet over og
+      LINJEDEKNING 90,86 % i stedet for COMMIT; docs/index.html med nye tall i og:description, og:image:alt
+      og twitter:image:alt, ?v=20261227-2 på bilde-URL-ene, statuslinjen (var 195 fra v1.0.0) og
+      Testing-avsnittet om main og CI-jobbene i dag'
+    at: '2026-12-27'
+    evidence: 'PR #23, merge-commit 0a9122f på main; CI og pages build and deployment grønne på 0a9122f; det
+      publiserte bildet (HTTP 200, 385 225 byte) har samme SHA-256 som docs/social-preview.png på main, og den
+      publiserte siden har de nye tallene og ingen 513, 540 eller 195'
   - what: 'P1-5: CLI og MCP testbare i samme prosess (src/cliProgram.ts, src/mcp/tools.ts); tests/cli.test.ts,
       tests/mcp.test.ts og tests/auditProbes.test.ts mot falske agenter og falsk GitHub; dekningskrav 85 %
       linjer i src/ i CI-jobben validate; scripts/e2eSmoke.ts og ukentlig .github/workflows/e2e-smoke.yml'
@@ -199,11 +207,11 @@ environment:
 production_status: unknown
 production_note: deploy/cloudrun finnes; om Cloud Run-tjenesten kjører nå er ukjent.
 branch: main
-last_verified_commit: ba41565
+last_verified_commit: 0a9122f
 last_checkpoint:
   at: '2026-12-27'
   branch: nokto/intelligent-shannon-gwszpl
-  commit: 2257d63
+  commit: 0a9122f
   dirty: false
   done:
     - 'CLI og MCP testbare i samme prosess: src/cliProgram.ts (runCli) og src/mcp/tools.ts (createMcpServer);
@@ -233,6 +241,8 @@ last_checkpoint:
       deployment er grønne'
     - 'Nettsiden lokalt i Chromium, 1280 og 390 px bredde: ingen horisontal overflyt, ingen sidefeil;
       OG-bildet 1280×640 med lastede fonter og uten overlapp; ingen 513, 540, 195 eller 07d0852 igjen'
+    - 'PR #23 flettet som 0a9122f: CI og pages build and deployment grønne; publisert side og bilde hentet
+      med LinkedInBot-agent, bildet har samme SHA-256 som på main (1d84feb5…), siden har de nye tallene'
     - 'Røykskriptet mot falske agenter og falsk GitHub: PR med nøyaktig én fil, lukking og sletting av
       grenen, stopp ved feil innhold, fil utenfor scope, ubeskyttet basegren, manglende sjekkskript og
       budsjett brukt opp (tests/scripts/e2eSmoke.test.ts, 10/10)'
@@ -240,7 +250,6 @@ last_checkpoint:
     - 'E2E-røyktesten med ekte CLI-er og modellkall: ikke kjørt (testrepo, token og nøkler finnes ikke)'
     - 'Workflowen e2e-smoke.yml på GitHub (hoppes over til E2E_REPO er satt)'
     - 'Dekning målt på Node 22 lokalt; CI kjører Node 20'
-    - 'Publisert side og lenkekort etter fletting (Pages-deploy og ny henting hos LinkedIn, Facebook og X)'
     - 'Lenkekortet i LinkedIn, Facebook og X etter ny henting (Post Inspector og Sharing Debugger krever
       innlogging)'
     - 'Social preview i repoinnstillingene (settes bare i GitHubs nettgrensesnitt)'
@@ -256,7 +265,7 @@ last_checkpoint:
     - 'Pris for Codex og Gemini; kostnaden for et avbrutt kall registreres ikke'
     - 'Fristen gjelder per kjøring, ikke hele oppgaven på tvers av resume'
   blockers: []
-  next_action: 'CI og menneskelig fletting av nettside-PR-en; deretter oppsett av testrepo for røyktesten'
+  next_action: 'Eier setter opp testrepo, token, miljøet e2e-smoke og E2E_REPO (RUNBOOK: E2E-røyktest); deretter første kjøring av røyktesten for hånd'
 last_session: null
 security_findings:
   - what: allowedPaths håndheves ikke strukturelt mot implementerers diff (kjent gap)
@@ -337,7 +346,7 @@ security_findings:
     status: accepted
     ref: 'SECURITY.md: Known limitations'
     since: '2026-12-20'
-updated_at: '2026-12-27T04:55:00Z'
+updated_at: '2026-12-27T05:20:00Z'
 sources:
   - README.md
   - RUNBOOK.md
