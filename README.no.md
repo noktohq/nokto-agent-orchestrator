@@ -437,7 +437,7 @@ Observert direkte ved å kjøre kommandoene mot dette repoet:
 | `pnpm run format:check`                                                    | Ren (Prettier)                                           |
 | `pnpm run typecheck`                                                       | Ren (`tsc --noEmit`)                                     |
 | `pnpm run test`                                                            | 630 bestått, 27 hoppet over (49 testfiler)               |
-| `pnpm run test:coverage`                                                   | 90,86 % linjedekning i `src/` (krav: 85 %)               |
+| `pnpm run test:coverage`                                                   | 91,14 % linjedekning i `src/` (krav: 85 %)               |
 | CLI-kontrakttest (claude 2.1.352, codex 0.179.0)                           | 11 bestått                                               |
 | Sandbox-tester med Docker 29.9.3                                           | 38 bestått (6 filer, 11 mot ekte Docker)                 |
 | gitleaks-tester mot gitleaks 8.28.0                                        | 21 bestått                                               |

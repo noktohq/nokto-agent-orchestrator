@@ -439,7 +439,7 @@ Directly observed by running the commands below against this repository:
 | `pnpm run format:check`                                                 | Clean (Prettier)                                          |
 | `pnpm run typecheck`                                                    | Clean (`tsc --noEmit`)                                    |
 | `pnpm run test`                                                         | 630 passed, 27 skipped (49 test files)                    |
-| `pnpm run test:coverage`                                                | 90.86 % line coverage in `src/` (requirement: 85 %)       |
+| `pnpm run test:coverage`                                                | 91.14 % line coverage in `src/` (requirement: 85 %)       |
 | CLI contract test (claude 2.1.352, codex 0.179.0)                       | 11 passed                                                 |
 | Sandbox tests with Docker 29.9.3                                        | 38 passed (6 files, 11 against real Docker)               |
 | gitleaks tests against gitleaks 8.28.0                                  | 21 passed                                                 |
