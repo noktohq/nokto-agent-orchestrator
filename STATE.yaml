@@ -5,8 +5,8 @@ project: nokto-agent-orchestrator — agentisk kodeleveranse via PR
 repo: noktohq/nokto-agent-orchestrator
 state: active
 phase: v1 i bruk; P0 og P1-1 til P1-4, P1-6 og P1-7 flettet til main etter revisjon desember 2026; P1-5 gjenstår
-now: 'P1-4 flettet som 07d0852 (PR #19) og P1-6/P1-7 rest som 312f58c (PR #18); CI og deploy grønne på main.
-  Neste: P1-5'
+now: 'PR #20 (STATE og nytt OG-bilde) flettet som f13d41e; CI og Pages-deploy grønne på main, og OG-bildet
+  er bekreftet publisert. Neste: P1-5'
 next:
   - 'Verifiser med ekte modellkall: strukturert output med skjemaene (Codex --output-schema i OpenAI strict,
     blant annet minItems; Gemini responseJsonSchema med type-lister og additionalProperties), Codex sin egen
@@ -24,7 +24,7 @@ next:
 waiting:
   - 'Eier aktiverer ruleset på main (Settings → Rules: PR med minst 1 godkjenning, Block force pushes).
     Preflight stopper run/resume mot main til dette er gjort; verifiser med doctor --base-branch main.
-    Sjekket 2026-12-26: ingen rulesets, og main har ingen klassisk grenbeskyttelse'
+    Sjekket 2026-12-27: ingen rulesets, og main har ingen klassisk grenbeskyttelse'
 blockers: []
 decisions_needed: []
 done:
@@ -33,7 +33,8 @@ done:
       og:description, og:image:alt og ny twitter:image:alt oppdatert; ?v=20261227 på bilde-URL-ene
       for å bryte cache hos plattformene'
     at: '2026-12-27'
-    evidence: 'PR #20; CI og Pages-deploy kan ikke kjøre før GitHub opphever fakturalåsen på kontoen'
+    evidence: 'PR #20, merge-commit f13d41e på main; CI og Pages-deploy grønne; det publiserte bildet har
+      samme SHA-256 som docs/social-preview.png på main, og den publiserte siden har de nye taggene'
   - what: 'P1-4: hashkjede i auditloggen (seq, prevHash, hash) og nokto-agent audit verify; git bundle i
       karantene før grenen slettes ved scope-brudd, Git-integritetsfeil og flyttet gren; cliVersion i
       provider_call; OTLP/HTTP JSON-eksport av auditlinjer som loggposter og provider_call som spans;
@@ -189,50 +190,32 @@ environment:
 production_status: unknown
 production_note: deploy/cloudrun finnes; om Cloud Run-tjenesten kjører nå er ukjent.
 branch: main
-last_verified_commit: 07d0852
+last_verified_commit: f13d41e
 last_checkpoint:
-  at: '2026-12-26'
+  at: '2026-12-27'
   branch: main
-  commit: 07d0852
+  commit: f13d41e
   dirty: false
   done:
-    - 'src/audit.ts: hashkjede (seq fra 0, prevHash fra 64 nuller, hash = SHA-256 av linjen uten hash);
-      eldre fil fortsetter fra SHA-256 av siste rå linje; reserverte nøkler lagres som data.<nøkkel>;
-      verifyAuditFile, auditFiles; sinks med flush ved close og telemetry_export_failed bare til fil'
-    - 'CLI: audit verify [--task-id] [--file], exit 1 ved brudd; doctor og agent_doctor viser telemetry'
-    - 'src/security/quarantine.ts: git bundle create refs/heads/<gren> ^<base> via runCommand med
-      internalMutation; katalog 0700, fil 0600; quarantine_bundle, _skipped og _failed i pipelinen;
-      allowlisten tillater bundle create bare internt'
-    - 'provider_call.cliVersion fra runneren (HostRunner og DockerSandbox cacher versjonen; Gemini null)'
-    - 'src/telemetry/otlp.ts: OTEL_EXPORTER_OTLP_ENDPOINT, _LOGS_ENDPOINT, _TRACES_ENDPOINT, _HEADERS,
-      _PROTOCOL (bare http/json), _TIMEOUT, OTEL_SERVICE_NAME; rotspanen dekker alle barnespans'
-    - 'Nye tester: tests/audit.test.ts (11), tests/telemetry/otlp.test.ts (8),
-      tests/security/quarantine.test.ts (5), tests/orchestrator/quarantine.integration.test.ts (2),
-      modelCall (1), pipeline (2)'
-    - 'README, README.no, RUNBOOK, RUNBOOK.no, SECURITY og .env.example oppdatert'
+    - 'docs/social-preview.png: nytt OG-bilde 1280×640 i premiumdesignet med testtall fra main (540 tester,
+      513 bestått, 27 hoppet over, 07d0852); docs/index.html: og:description, og:image:alt og ny
+      twitter:image:alt, ?v=20261227 på og:image og twitter:image'
+    - 'STATE.yaml: P1-4, P1-6 og P1-7 registrert som flettet (6e46207); PR #20 registrert som flettet med
+      verifisert publisering'
   verified:
-    - 'pnpm lint, format:check, typecheck, test (513 bestått, 27 hoppet over, 44 filer), build, audit --prod
-      — lokalt 2026-12-20'
-    - 'test:counts --suite main, contract, sandbox og gitleaks mot nye JSON-rapporter: alle stemmer'
-    - 'NOKTO_CLI_CONTRACT=1 vitest run tests/contract: 11/11; NOKTO_SANDBOX_DOCKER=1 vitest run tests/sandbox:
-      38/38 mot Docker 29.9.3; gitleaks-testene 21/21 mot gitleaks 8.28.0'
-    - 'Integrasjonstest med ekte git: scope-brudd gir policy_violation, grenen er slettet, bundelen ligger i
-      audit/quarantine, SHA-256 stemmer, git bundle verify går gjennom, og fetch fra bundelen inneholder den
-      blokkerte filen; auditfilen verifiseres'
-    - 'OpenTelemetry Collector contrib 0.167.0 i Docker (OTLP/HTTP på 127.0.0.1:4318, debug- og
-      fil-eksportør): direkte via AuditLog og OtlpAuditSink 4 loggposter (seq 0–3, WARN for
-      policy_violation) og 3 spans (2 provider_call med CLI-versjon og status, rotspan) under én trace-ID;
-      runTask med ekte git mot samme collector: 16 loggposter (seq 0–15) og rotspan med status Error'
-    - 'Bygget CLI: audit verify gir exit 0 på en hel fil og exit 1 med linjenummer etter én endret linje'
-    - 'doctor med OTEL_EXPORTER_OTLP_HEADERS viser bare header-navnet; OTEL_EXPORTER_OTLP_PROTOCOL=grpc gir
-      exit 1; .env.example med tomme OTEL-verdier gir ingen eksport'
-    - 'Inspeksjonen i RUNBOOK (sha256sum, git bundle verify, git fetch av refs/heads/<gren>, git log,
-      git update-ref -d) kjørt i et testrepo'
-    - 'gitleaks dir over alle endrede filer, med repoets konfig og med standardreglene: ingen funn'
-    - 'CI for PR #18 (3e9c8a0) og PR #19 (21985af): alle fire jobbene grønne; for PR #19 stemmer testtallene i
-      README i alle fire (main 513/27/44, contract 11, sandbox 38, gitleaks 21)'
-    - 'CI på main for 312f58c og 07d0852 etter fletting: success på alle jobber, også deploy'
+    - 'pnpm lint, format:check, typecheck, test (513 bestått, 27 hoppet over, 44 filer), build og gitleaks
+      på 67ee804 lokalt 2026-12-27; f13d41e har samme tre som 67ee804'
+    - 'CI for PR #20 (67ee804, kjøring 52051497790, forsøk 2) etter at GitHub opphevet fakturalåsen: alle
+      fire jobbene grønne, og testtallene i README stemmer'
+    - 'CI (kjøring 52054582229) og pages build and deployment (kjøring 52054580989) på main for f13d41e:
+      success'
+    - 'Publisert side hentet med LinkedIns user agent: HTTP 200 med de nye og:- og twitter:-taggene; bildet
+      HTTP 200, image/png, 383 556 byte, samme SHA-256 som docs/social-preview.png på main; robots.txt 404'
+    - 'Regelsett sjekket 2026-12-27: ingen rulesets, og main har ingen klassisk grenbeskyttelse'
   not_verified:
+    - 'Lenkekortet i LinkedIn, Facebook og X etter ny henting (Post Inspector og Sharing Debugger krever
+      innlogging)'
+    - 'Social preview i repoinnstillingene (settes bare i GitHubs nettgrensesnitt)'
     - 'Ekte modellsvar med skjemaene: Codex --output-schema er bare tolket av CLI-en; om OpenAI strict godtar
       minItems er ukjent; Gemini responseJsonSchema med type-lister og additionalProperties er ukjent'
     - 'Ekte modellkall og ende-til-ende-kjøring med alle roller i sandboxen; provider_call-spans fra en ekte
@@ -328,7 +311,7 @@ security_findings:
     status: accepted
     ref: 'SECURITY.md: Known limitations'
     since: '2026-12-20'
-updated_at: '2026-12-27T03:35:02Z'
+updated_at: '2026-12-27T04:12:13Z'
 sources:
   - README.md
   - RUNBOOK.md
