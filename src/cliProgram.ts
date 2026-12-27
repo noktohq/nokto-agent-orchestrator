@@ -255,6 +255,7 @@ export function buildProgram(io: CliIo, exit: { code: number }): Command {
           failure: s.failure ?? null,
           resumable: s.phase === 'failed' ? isResumable(s) : null,
           usage: s.usage ?? null,
+          activeMs: s.activeMs ?? null,
         }))
       );
     });

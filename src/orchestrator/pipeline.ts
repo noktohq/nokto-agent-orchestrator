@@ -336,6 +336,9 @@ export interface RunTaskDeps {
 
 /** Status, lagring og audit for én kjøring av én oppgave. */
 class Session {
+  /** Kjøringen som pågår. Kjøretiden følger med i hver lagring, så den overlever en krasj. */
+  run: TaskRun | null = null;
+
   constructor(
     readonly config: OrchestratorConfig,
     readonly store: TaskStore,
@@ -348,6 +351,7 @@ class Session {
   }
 
   persist(): void {
+    if (this.run !== null) this.state.activeMs = Math.round(this.run.activeMs());
     persist(this.store, this.state);
   }
 
@@ -378,9 +382,13 @@ function openTaskRun(session: Session, cancelPollMs?: number): TaskRun {
   const { state, store } = session;
   state.usage = state.usage ?? emptyUsage();
   const contract = state.contract;
-  return new TaskRun({
+  const run = new TaskRun({
     taskId: contract.id,
     timeoutMinutes: contract.constraints.timeoutMinutes,
+    ...(contract.constraints.maxTotalMinutes !== undefined
+      ? { maxTotalMinutes: contract.constraints.maxTotalMinutes }
+      : {}),
+    priorActiveMs: state.activeMs ?? 0,
     ...(contract.constraints.maxCostUsd !== undefined
       ? { maxCostUsd: contract.constraints.maxCostUsd }
       : {}),
@@ -389,6 +397,8 @@ function openTaskRun(session: Session, cancelPollMs?: number): TaskRun {
     onUsage: () => session.persist(),
     ...(cancelPollMs !== undefined ? { cancelPollMs } : {}),
   });
+  session.run = run;
+  return run;
 }
 
 /**
@@ -420,8 +430,8 @@ export function isResumable(state: TaskState): boolean {
  *   `unsafeHost` er satt. Runneren lever like lenge som kjøringen og ryddes alltid opp.
  *
  * Under kjøringen gjelder `constraints.timeoutMinutes` som frist for hele kjøringen og
- * `constraints.maxCostUsd` som budsjett for hele oppgaven. Kansellering stopper steget som
- * kjører.
+ * `constraints.maxCostUsd` og `constraints.maxTotalMinutes` som budsjett for hele oppgaven, på
+ * tvers av `resume`. Kansellering stopper steget som kjører.
  */
 export async function runTask(
   deps: RunTaskDeps,
@@ -632,14 +642,14 @@ async function attemptLoop(
       )?.failureReason ?? undefined;
 
   for (;;) {
-    ctx.run.checkStopped();
     const last = state.attempts.at(-1);
 
-    // PR-steget ble ikke fullført i en tidligere kjøring.
+    // PR-steget ble ikke fullført i en tidligere kjøring. publishAttempt sjekker stopp selv.
     if (last && attemptSucceeded(last)) {
       const worktree = await reopenSucceeded(session, last);
       return publishAttempt(session, ctx.run, last, plan, worktree, configDigest);
     }
+    ctx.run.checkStopped();
 
     let attempt: TaskAttempt;
     let worktree: WorktreeHandle;
@@ -1280,8 +1290,8 @@ async function publishAttempt(
     if (err instanceof TaskCancelledError || err instanceof DeadlineExceededError) {
       return session.fail(classifyFailure(err), message(err));
     }
-    // Push eller PR feilet av andre grunner (nett, token, API). Arbeidet er ferdig og
-    // verifisert: `publish` prøver igjen.
+    // Push eller PR feilet av andre grunner (nett, token, API), eller den samlede kjøretiden
+    // er brukt opp. Arbeidet er ferdig og verifisert: `publish` prøver igjen.
     session.setPhase('completed');
     audit.record('pr_creation_skipped', contract.id, { reason: message(err) });
   } finally {

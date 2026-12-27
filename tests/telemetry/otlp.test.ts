@@ -10,6 +10,7 @@ import {
   OtlpAuditSink,
   OtlpConfigError,
   parseOtlpHeaders,
+  parseRetryAfter,
   type OtlpSettings,
 } from '../../src/telemetry/otlp.js';
 
@@ -93,12 +94,15 @@ describe('OtlpAuditSink mot en lokal OTLP/HTTP-mottaker', () => {
   let server: Server;
   let received: Received[];
   let status: number;
+  /** Svar for de første forespørslene, i rekkefølge. Deretter `status`. */
+  let script: { status: number; headers?: Record<string, string> }[];
   let dir: string;
   let settings: OtlpSettings;
 
   beforeEach(async () => {
     received = [];
     status = 200;
+    script = [];
     dir = mkdtempSync(resolve(tmpdir(), 'nokto-otlp-'));
     server = createServer((req, res) => {
       let data = '';
@@ -109,7 +113,8 @@ describe('OtlpAuditSink mot en lokal OTLP/HTTP-mottaker', () => {
           headers: req.headers,
           body: JSON.parse(data) as Record<string, unknown>,
         });
-        res.writeHead(status, { 'content-type': 'application/json' });
+        const next = script.shift() ?? { status };
+        res.writeHead(next.status, { 'content-type': 'application/json', ...next.headers });
         res.end('{}');
       });
     });
@@ -130,7 +135,7 @@ describe('OtlpAuditSink mot en lokal OTLP/HTTP-mottaker', () => {
   });
 
   function sendRun(): { log: AuditLog; sink: OtlpAuditSink } {
-    const sink = new OtlpAuditSink(settings, 'task-otel');
+    const sink = new OtlpAuditSink(settings, 'task-otel', { retryBaseMs: 1 });
     const log = new AuditLog(dir, 'task-otel', { sinks: [sink] });
     log.record('task_started', 'task-otel');
     log.record('provider_call', 'task-otel', {
@@ -225,16 +230,72 @@ describe('OtlpAuditSink mot en lokal OTLP/HTTP-mottaker', () => {
     expect(verifyAuditFile(log.path).ok).toBe(true);
   });
 
+  it.each([429, 502, 503, 504])('P1-4: %i prøves på nytt, og ingenting går tapt', async (code) => {
+    script = [{ status: code }, { status: code }];
+    const { log } = sendRun();
+    await log.close();
+    const logs = received.filter((r) => r.path === '/v1/logs');
+    expect(logs).toHaveLength(3);
+    // Samme batch hver gang: mottakeren kan skille ut duplikater.
+    expect(logs[2]?.body).toEqual(logs[0]?.body);
+    expect(received.filter((r) => r.path === '/v1/traces')).toHaveLength(1);
+    expect(log.readAll().some((e) => e.type === 'telemetry_export_failed')).toBe(false);
+  });
+
+  it.each([400, 401, 500])('P1-4: %i prøves ikke på nytt', async (code) => {
+    script = [{ status: code }];
+    const { log } = sendRun();
+    await log.close();
+    expect(received.filter((r) => r.path === '/v1/logs')).toHaveLength(1);
+    const failure = log.readAll().find((e) => e.type === 'telemetry_export_failed');
+    expect(failure).toMatchObject({ failed: 3 });
+    expect(String(failure?.lastError)).toContain(`OTLP ${code}`);
+  });
+
+  it('P1-4: Retry-After lengre enn det som er igjen av tiden, gir opp med en gang', async () => {
+    script = [{ status: 503, headers: { 'retry-after': '3600' } }];
+    const started = Date.now();
+    const { log } = sendRun();
+    await log.close();
+    expect(Date.now() - started).toBeLessThan(3_000);
+    expect(received.filter((r) => r.path === '/v1/logs')).toHaveLength(1);
+  });
+
+  it('P1-4: forsøkene deler tiden for batchen', async () => {
+    status = 503;
+    const sink = new OtlpAuditSink({ ...settings, timeoutMs: 300, tracesUrl: null }, 'task-slow', {
+      retryBaseMs: 100,
+    });
+    const log = new AuditLog(dir, 'task-slow', { sinks: [sink] });
+    log.record('a', 'task-slow');
+    const started = Date.now();
+    await log.close();
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(received.length).toBeGreaterThan(1);
+    expect(received.length).toBeLessThan(6);
+  });
+
   it('en mottaker som ikke finnes, gir telemetry_export_failed, ikke et unntak', async () => {
     await new Promise<void>((r) => server.close(() => r()));
     server = createServer();
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
     const unreachable = { ...settings, logsUrl: 'http://127.0.0.1:9/v1/logs', tracesUrl: null };
     const log = new AuditLog(dir, 'task-down', {
-      sinks: [new OtlpAuditSink(unreachable, 'task-down')],
+      sinks: [new OtlpAuditSink(unreachable, 'task-down', { retryBaseMs: 1 })],
     });
     log.record('a', 'task-down');
     await expect(log.close()).resolves.toBeUndefined();
     expect(log.readAll().map((e) => e.type)).toEqual(['a', 'telemetry_export_failed']);
+  });
+});
+
+describe('parseRetryAfter', () => {
+  const now = Date.parse('2026-12-27T10:00:00Z');
+  it('leser sekunder og HTTP-dato, og gir null for alt annet', () => {
+    expect(parseRetryAfter('2', now)).toBe(2_000);
+    expect(parseRetryAfter('Sun, 27 Dec 2026 10:00:05 GMT', now)).toBe(5_000);
+    expect(parseRetryAfter('Sun, 27 Dec 2026 09:00:00 GMT', now)).toBe(0);
+    expect(parseRetryAfter(null, now)).toBeNull();
+    expect(parseRetryAfter('snart', now)).toBeNull();
   });
 });

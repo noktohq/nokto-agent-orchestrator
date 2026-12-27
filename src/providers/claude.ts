@@ -192,6 +192,8 @@ export class ClaudeProvider implements ModelProvider {
       structured: parsed?.structured_output,
       costUsd: finiteOrNull(parsed?.total_cost_usd),
       inputTokens,
+      cachedInputTokens:
+        usage === undefined ? null : (finiteOrNull(usage.cache_read_input_tokens) ?? 0),
       outputTokens: usage === undefined ? null : (finiteOrNull(usage.output_tokens) ?? 0),
       model: primaryModel(parsed?.modelUsage),
       durationMs: res.durationMs,

@@ -1,6 +1,7 @@
 import type { z } from 'zod';
 import { getProvider } from '../providers/registry.js';
 import {
+  emptyResponse,
   parseStructured,
   ProviderCallError,
   ProviderUnavailableError,
@@ -29,7 +30,7 @@ export class DeadlineExceededError extends Error {
   }
 }
 
-/** Oppgavens budsjett (`constraints.maxCostUsd`) er brukt opp. */
+/** Oppgavens budsjett (`constraints.maxCostUsd` eller `maxTotalMinutes`) er brukt opp. */
 export class BudgetExceededError extends Error {
   constructor(message: string) {
     super(message);
@@ -44,10 +45,20 @@ export function emptyUsage(): TaskUsage {
 /** Standard intervall for å lese kanselleringsflagget fra disk mens et kall kjører. */
 export const DEFAULT_CANCEL_POLL_MS = 500;
 
+/**
+ * Så lenge venter vi på at et stoppet kall avslutter, så bruken det rakk å rapportere, blir
+ * registrert. Prosessen har fått SIGTERM; kallet telles og auditeres også om den ikke svarer.
+ */
+export const DEFAULT_STOP_GRACE_MS = 2_000;
+
 export interface TaskRunOptions {
   taskId: string;
   /** Frist for denne kjøringen i minutter (`constraints.timeoutMinutes`). */
   timeoutMinutes: number;
+  /** Samlet kjøretid for oppgaven i minutter (`constraints.maxTotalMinutes`). */
+  maxTotalMinutes?: number;
+  /** Kjøretid fra tidligere kjøringer i millisekunder. */
+  priorActiveMs?: number;
   /** Budsjett for hele oppgaven (`constraints.maxCostUsd`). Utelatt: ingen grense. */
   maxCostUsd?: number;
   /** Bruk fra tidligere kjøringer. Oppdateres på stedet. */
@@ -57,10 +68,11 @@ export interface TaskRunOptions {
   /** Kalles etter hver registrerte bruk, så totalen lagres. */
   onUsage?: () => void;
   cancelPollMs?: number;
+  stopGraceMs?: number;
   now?: () => number;
 }
 
-type StopReason = 'cancelled' | 'deadline';
+type StopReason = 'cancelled' | 'deadline' | 'total_time';
 
 /**
  * Kansellering, tidsfrist og budsjett for én kjøring (`run` eller `resume`) av en oppgave.
@@ -68,7 +80,8 @@ type StopReason = 'cancelled' | 'deadline';
  * - Kanselleringsflagget leses fra disk hvert `cancelPollMs`. Settes det, avbrytes
  *   signalet, og prosessgruppen eller containeren som kjører, stoppes (exec.ts, docker.ts).
  * - Fristen gjelder hele kjøringen: alle agentkall og verifiseringskommandoer får høyst
- *   gjenstående tid. Når den er nådd, avbrytes signalet på samme måte.
+ *   gjenstående tid. Når den er nådd, avbrytes signalet på samme måte. Med `maxTotalMinutes`
+ *   gjelder det som er igjen av oppgavens samlede kjøretid, når det er kortere.
  * - Budsjettet sjekkes før hvert kall, og Claude får `--max-budget-usd` lik det som er igjen.
  */
 export class TaskRun {
@@ -77,17 +90,28 @@ export class TaskRun {
   private readonly pollTimer: NodeJS.Timeout;
   private readonly deadlineTimer: NodeJS.Timeout;
   private readonly now: () => number;
+  private readonly startedAt: number;
+  /** Hvilken grense `deadlineAt` kommer fra. */
+  private readonly deadlineReason: 'deadline' | 'total_time';
   readonly deadlineAt: number;
 
   constructor(private readonly opts: TaskRunOptions) {
     this.now = opts.now ?? Date.now;
-    this.deadlineAt = this.now() + opts.timeoutMinutes * 60_000;
+    this.startedAt = this.now();
+    const runMs = opts.timeoutMinutes * 60_000;
+    const totalLeftMs =
+      opts.maxTotalMinutes === undefined
+        ? Number.POSITIVE_INFINITY
+        : Math.max(0, opts.maxTotalMinutes * 60_000 - (opts.priorActiveMs ?? 0));
+    // Like lange: den samlede tiden er brukt opp når kjøringen er over, så `resume` hjelper ikke.
+    this.deadlineReason = totalLeftMs <= runMs ? 'total_time' : 'deadline';
+    this.deadlineAt = this.startedAt + Math.min(runMs, totalLeftMs);
     this.pollTimer = setInterval(() => {
       if (this.safeIsCancelled()) this.stop('cancelled');
     }, opts.cancelPollMs ?? DEFAULT_CANCEL_POLL_MS);
     this.pollTimer.unref();
     this.deadlineTimer = setTimeout(
-      () => this.stop('deadline'),
+      () => this.stop(this.deadlineReason),
       Math.max(0, this.deadlineAt - this.now())
     );
     this.deadlineTimer.unref();
@@ -116,11 +140,23 @@ export class TaskRun {
   }
 
   private stopError(): Error {
-    return this.reason === 'deadline'
-      ? new DeadlineExceededError(
+    switch (this.reason) {
+      case 'deadline':
+        return new DeadlineExceededError(
           `Tidsfristen for oppgave "${this.opts.taskId}" (${this.opts.timeoutMinutes} min) er nådd.`
-        )
-      : new TaskCancelledError(`Oppgave "${this.opts.taskId}" ble kansellert.`);
+        );
+      case 'total_time':
+        return new BudgetExceededError(
+          `Samlet kjøretid for oppgave "${this.opts.taskId}" (${this.opts.maxTotalMinutes} min) er brukt opp.`
+        );
+      default:
+        return new TaskCancelledError(`Oppgave "${this.opts.taskId}" ble kansellert.`);
+    }
+  }
+
+  /** Oppgavens kjøretid så langt i millisekunder, med tidligere kjøringer. */
+  activeMs(): number {
+    return (this.opts.priorActiveMs ?? 0) + Math.max(0, this.now() - this.startedAt);
   }
 
   remainingMs(): number {
@@ -133,10 +169,10 @@ export class TaskRun {
     return Math.max(0, this.opts.maxCostUsd - this.opts.usage.costUsd);
   }
 
-  /** Kaster når oppgaven er kansellert eller fristen er nådd. */
+  /** Kaster når oppgaven er kansellert, eller fristen eller samlet kjøretid er nådd. */
   checkStopped(): void {
     if (this.reason === null && this.safeIsCancelled()) this.stop('cancelled');
-    if (this.reason === null && this.remainingMs() <= 0) this.stop('deadline');
+    if (this.reason === null && this.remainingMs() <= 0) this.stop(this.deadlineReason);
     if (this.reason !== null) throw this.stopError();
   }
 
@@ -173,11 +209,37 @@ export class TaskRun {
     }
   }
 
+  /**
+   * Som guard(), men når oppgaven stoppes, får kallet `stopGraceMs` på å avslutte, så bruken
+   * det rapporterer, kan registreres. null: kallet svarte ikke i tide. Kalleren må selv kaste
+   * stoppårsaken (checkStopped) etterpå.
+   */
+  async settle<T>(promise: Promise<T>): Promise<T | null> {
+    try {
+      return await this.guard(promise);
+    } catch (err) {
+      if (!this.controller.signal.aborted) throw err;
+      let timer: NodeJS.Timeout | undefined;
+      const late = new Promise<null>((r) => {
+        timer = setTimeout(() => r(null), this.opts.stopGraceMs ?? DEFAULT_STOP_GRACE_MS);
+      });
+      try {
+        return await Promise.race([promise, late]);
+      } catch {
+        return null;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+  }
+
   recordUsage(res: ProviderResponse): void {
     const u = this.opts.usage;
     u.calls += 1;
-    if (res.costUsd !== null) u.costUsd += res.costUsd;
-    else u.unpricedCalls += 1;
+    u.costUsd += res.costUsd ?? 0;
+    // En beregnet kostnad for et stoppet kall dekker bare tokens det rakk å rapportere.
+    const incomplete = res.costEstimated && (res.aborted || res.timedOut);
+    if (res.costUsd === null || incomplete) u.unpricedCalls += 1;
     u.inputTokens += res.inputTokens ?? 0;
     u.outputTokens += res.outputTokens ?? 0;
     this.opts.onUsage?.();
@@ -224,6 +286,7 @@ function minDefined(...values: (number | undefined)[]): number | undefined {
 /**
  * Ett kall til en leverandør. Sjekker kansellering, frist og budsjett før kallet, gir
  * kallet høyst gjenstående tid og budsjett, registrerer bruk og auditerer `provider_call`.
+ * Det gjelder også et kall som stoppes underveis; deretter kastes stoppårsaken.
  * Kaster ikke på et mislykket kall: kalleren avgjør hva det betyr.
  */
 export async function callProvider(
@@ -242,6 +305,7 @@ export async function callProvider(
       ? minDefined(ctx.config.claudeMaxBudgetUsd, ctx.run?.remainingBudgetUsd())
       : undefined;
 
+  const startedAt = Date.now();
   const call = provider.run({
     role: req.role,
     prompt: req.prompt,
@@ -252,12 +316,21 @@ export async function callProvider(
     ...(ctx.run !== undefined ? { signal: ctx.run.signal } : {}),
     ...(ctx.runner !== undefined ? { runner: ctx.runner } : {}),
   });
-  const res = ctx.run ? await ctx.run.guard(call) : await call;
+  const settled = ctx.run ? await ctx.run.settle(call) : await call;
+  const stopped = ctx.run?.signal.aborted === true;
+  const res =
+    settled ??
+    emptyResponse(name, {
+      aborted: true,
+      durationMs: Date.now() - startedAt,
+      errorTail: 'Kallet ble stoppet før det svarte.',
+    });
 
   ctx.run?.recordUsage(res);
   // P1-4: CLI-versjonen der kallet kjørte (probet én gang per runner). Gemini har ingen CLI.
+  // Etter et stopp startes ingen ny probe: da er versjonen null.
   const cliVersion =
-    name !== 'gemini' && ctx.runner?.agentVersion !== undefined
+    !stopped && name !== 'gemini' && ctx.runner?.agentVersion !== undefined
       ? await ctx.runner.agentVersion(name).catch(() => null)
       : null;
   ctx.audit?.record('provider_call', ctx.taskId, {
@@ -268,14 +341,20 @@ export async function callProvider(
     ok: res.ok,
     unavailable: res.unavailable,
     costUsd: res.costUsd,
+    costEstimated: res.costEstimated,
+    // Høyeste kostnad Claude fikk for kallet. Når kostnaden er ukjent, er dette det nærmeste
+    // vi kommer en øvre grense.
+    maxBudgetUsd: maxBudgetUsd ?? null,
     inputTokens: res.inputTokens,
+    cachedInputTokens: res.cachedInputTokens,
     outputTokens: res.outputTokens,
     durationMs: res.durationMs,
     timedOut: res.timedOut,
+    aborted: res.aborted,
     ...(ctx.run !== undefined ? { totalCostUsd: Number(ctx.run.usage.costUsd.toFixed(6)) } : {}),
   });
   // Avbrutt av signalet: kast årsaken (kansellering eller frist), ikke en leverandørfeil.
-  if (res.aborted) ctx.run?.checkStopped();
+  if (stopped || res.aborted) ctx.run?.checkStopped();
   return res;
 }
 

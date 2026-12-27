@@ -65,6 +65,9 @@ export const taskContractSchema = z.object({
     .object({
       maxRetries: z.number().int().min(0).max(10).default(2),
       timeoutMinutes: z.number().int().min(1).max(180).default(30),
+      // Samlet kjøretid for oppgaven på tvers av `resume`. Utelatt: bare timeoutMinutes, som
+      // gjelder per kjøring. Når den er brukt opp, er oppgaven endelig (budget_exceeded).
+      maxTotalMinutes: z.number().int().min(1).max(1440).optional(),
       maxCostUsd: z.number().positive().optional(),
       allowedImplementers: z
         .array(z.enum(['codex', 'claude']))
@@ -247,8 +250,9 @@ export interface TaskAttempt {
 
 /**
  * Samlet bruk for oppgaven, på tvers av kjøringer og `resume`. `costUsd` er summen av
- * kostnaden leverandørene oppga. Kall uten oppgitt kostnad (Codex, Gemini) telles i
- * `unpricedCalls` og inngår ikke i budsjettet.
+ * kostnaden leverandørene oppga eller som er beregnet med operatørens pris. Kall der hele
+ * kostnaden ikke er kjent (Codex og Gemini uten pris, kall som ble stoppet), telles i
+ * `unpricedCalls`: er den over 0, kan oppgaven ha kostet mer enn `costUsd`.
  */
 export interface TaskUsage {
   costUsd: number;
@@ -285,6 +289,8 @@ export interface TaskState {
   /** Den godkjente planen. Gjenbrukes ved `resume`. */
   approvedPlan?: { plan: TaskPlan; validation: { approved: boolean; reasons: string[] } };
   usage?: TaskUsage;
+  /** Kjøretid i millisekunder på tvers av kjøringer, per siste lagring (`maxTotalMinutes`). */
+  activeMs?: number;
   /** Hvorfor oppgaven stoppet. Settes når fasen blir `failed` eller `cancelled`. */
   failure?: TaskFailure | null;
 }
@@ -367,6 +373,7 @@ export const taskStateSchema = z.looseObject({
       outputTokens: z.number().nonnegative(),
     })
     .optional(),
+  activeMs: z.number().nonnegative().optional(),
   failure: z
     .looseObject({ kind: failureKindSchema, reason: z.string(), at: z.string() })
     .nullable()

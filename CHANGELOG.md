@@ -18,7 +18,7 @@ Upgrade from 1.0.0. That version places `-a never` after `codex exec`, and codex
 - **Reviews fail closed.** A `major` finding now blocks the change, as `blocker` does. A diff above 100,000 characters is rejected; it used to be cut at 60,000 and reviewed anyway.
 - **More files are off limits.** Agent, CI, IDE, hook, package manager and scanner configuration and secret files are always blocked. Manifests, lockfiles, build, test and lint configuration and Docker files need their exact path in `scope.allowProtectedPaths`.
 - **Inline code is blocked in verification commands:** `node -e`, `python3 -c`, scripts from stdin, `npx` and `npm exec` without `--no`, `pnpm dlx` and `pnpm create`.
-- **`constraints.timeoutMinutes` is the deadline for the whole run,** not for each verification command. `constraints.maxCostUsd` is now enforced, for Claude calls.
+- **`constraints.timeoutMinutes` is the deadline for the whole run,** not for each verification command. `constraints.maxCostUsd` is now enforced, for Claude calls and for Codex and Gemini calls with a configured price.
 - **`resume` continues from the last saved step** instead of starting a new attempt. `cancel` stops the step that is running. A failed task that could have been resumed is final after `cancel`.
 - **The output of `doctor` and `agent_doctor` is an object:** `{ providers, sandbox, gitleaks, telemetry }`. It used to be a list of providers. GitHub is reported as available only when `GITHUB_TOKEN` is set; an installed `gh` no longer counts.
 - **The default Gemini model is `gemini-3.6-flash`.** Override it with `GEMINI_MODEL`.
@@ -28,10 +28,12 @@ Upgrade from 1.0.0. That version places `-a never` after `codex exec`, and codex
 - Docker sandbox with a read-only root file system, an empty home directory, no capabilities, and network access only through a proxy with an exact host allowlist.
 - gitleaks as a second secret scanning layer (`AGENT_GITLEAKS`).
 - Structured output with JSON Schema for plans and reviews, validated with zod.
-- Failure kinds, automatic retries per model step (`AGENT_STEP_RETRIES`) and usage per task in `status`.
+- Failure kinds, automatic retries per model step (`AGENT_STEP_RETRIES`) and usage per task in `status`. Calls that are stopped are counted too.
 - `publish` and the MCP tool `agent_publish_task`, for a finished task whose pull request was skipped.
 - A hash chain in the audit log and `audit verify`. Commits from a stopped attempt are saved as a Git bundle before the branch is deleted.
-- Export of audit events and model calls over OTLP/HTTP JSON (`OTEL_EXPORTER_OTLP_*`).
+- Export of audit events and model calls over OTLP/HTTP JSON (`OTEL_EXPORTER_OTLP_*`), with retries of transient errors.
+- `AGENT_CODEX_PRICE_USD_PER_MTOK` and `AGENT_GEMINI_PRICE_USD_PER_MTOK`: your price for the model, used to calculate the cost of Codex and Gemini calls.
+- `constraints.maxTotalMinutes` in the contract, for the total running time across `run` and `resume`.
 - `scope.immutablePaths` in the contract, for files that must not change.
 - `doctor --base-branch`, and a warning when the installed CLI versions are not the contract-tested ones.
 

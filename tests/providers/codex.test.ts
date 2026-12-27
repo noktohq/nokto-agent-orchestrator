@@ -58,6 +58,7 @@ describe('parseCodexEvents', () => {
       `${JSONL}\n{"type":"turn.failed","error":{"message":"kvote"}}\n{"type":"error","message":"nett"}`
     );
     expect(usage.inputTokens).toBe(105);
+    expect(usage.cachedInputTokens).toBe(40);
     expect(usage.outputTokens).toBe(10);
     expect(usage.errors).toEqual(['kvote', 'nett']);
   });
@@ -86,6 +87,19 @@ describe('CodexProvider', () => {
     expect(res.text).toBe('ferdig implementert');
     expect(res.inputTokens).toBe(105);
     expect(res.costUsd).toBeNull();
+  });
+
+  it('P1-2: med pris beregnes kostnaden fra tokens, med cachede for seg', async () => {
+    runCommandMock.mockImplementation(writesOutput('ok'));
+    const price = { input: 2, output: 8, cached: 0.5 };
+    const res = await new CodexProvider(fakeConfig({ codexPrice: price })).run({
+      role: 'implement',
+      prompt: 'p',
+      cwd: '/repo/.worktrees/t-1',
+      timeoutMs: 1000,
+    });
+    expect(res.costUsd).toBeCloseTo((65 * 2 + 40 * 0.5 + 10 * 8) / 1e6, 10);
+    expect(res.costEstimated).toBe(true);
   });
 
   it('leseroller: read-only og skjemafil som slettes etterpå', async () => {

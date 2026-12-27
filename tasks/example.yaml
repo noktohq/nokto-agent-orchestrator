@@ -35,6 +35,8 @@ testRequirements:
 constraints:
   maxRetries: 1
   timeoutMinutes: 15
+  # Valgfritt: samlet kjøretid på tvers av resume.
+  # maxTotalMinutes: 45
   allowedImplementers:
     - codex
     - claude

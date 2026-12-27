@@ -522,6 +522,38 @@ describe('resume, retry og cancel (P1-3)', () => {
       expect(store.load(TASK_ID).usage?.costUsd).toBe(2);
     });
 
+    it('P1-2: kjøretiden lagres og gjelder på tvers av resume; brukt opp er endelig', async () => {
+      vi.mocked(implementTask).mockRejectedValueOnce(new DeadlineExceededError('frist nådd'));
+      const first = await runTask({ config, store }, contract(0, { maxTotalMinutes: 60 }));
+      expect(first.failure?.kind).toBe('deadline_exceeded');
+      expect(isResumable(first)).toBe(true);
+      expect(store.load(TASK_ID).activeMs).toBeGreaterThanOrEqual(0);
+
+      // Som om den første kjøringen brukte hele timen.
+      store.save({ ...store.load(TASK_ID), activeMs: 60 * 60_000 });
+      const resumed = await resumeTask({ config, store }, TASK_ID);
+      expect(resumed.failure?.kind).toBe('budget_exceeded');
+      expect(resumed.failure?.reason).toMatch(/Samlet kjøretid .* \(60 min\)/);
+      expect(resumed.activeMs).toBeGreaterThanOrEqual(60 * 60_000);
+      expect(isResumable(resumed)).toBe(false);
+      expect(implementTask).toHaveBeenCalledTimes(1);
+    });
+
+    it('P1-2: tiden brukt opp etter bestått verifisering: arbeidet beholdes for publish', async () => {
+      vi.mocked(createTaskPullRequest).mockRejectedValueOnce(new Error('nett'));
+      const done = await runTask({ config, store }, contract(0, { maxTotalMinutes: 60 }));
+      expect(done.phase).toBe('completed');
+      vi.mocked(createTaskPullRequest).mockClear();
+
+      // Prosessen døde etter verifiseringen, og tiden er brukt opp.
+      store.save({ ...store.load(TASK_ID), phase: 'verifying', activeMs: 60 * 60_000 });
+      const resumed = await resumeTask({ config, store }, TASK_ID);
+      expect(resumed.phase).toBe('completed');
+      expect(createTaskPullRequest).not.toHaveBeenCalled();
+      const published = await publishTask({ config, store }, TASK_ID);
+      expect(published.phase).toBe('pr_created');
+    });
+
     it('avvist plan gir plan_rejected', async () => {
       vi.mocked(validatePlan).mockResolvedValue({ approved: false, reasons: ['nei'] });
       const state = await runTask({ config, store }, contract(0));

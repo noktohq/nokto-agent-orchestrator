@@ -130,7 +130,8 @@ removes proxy and networks.
   (`maxCostUsd`) and cancellation on every call: the call gets at most the
   time left, Claude gets `--max-budget-usd` capped by what is left of the
   budget, and a running call is aborted through an `AbortSignal` when the
-  task is cancelled or the deadline passes.
+  task is cancelled or the deadline passes. `maxTotalMinutes` limits the
+  running time across `resume`. A stopped call is still counted and audited.
 
 ## Orchestrator commit
 
@@ -503,9 +504,10 @@ record, with `nokto.audit.seq`, `nokto.audit.hash` and
 `nokto.audit.prev_hash`, and every `provider_call` as a span, over OTLP/HTTP
 JSON. Endpoints must be `http` or `https` without a user name or password;
 credentials go in `OTEL_EXPORTER_OTLP_HEADERS`, and `doctor` shows only the
-header names. A failed or slow receiver never stops a task: requests time out
-after `OTEL_EXPORTER_OTLP_TIMEOUT`, and when the run ends the failure is
-written to the audit file only, as `telemetry_export_failed`. A receiver that
+header names. A failed or slow receiver never stops a task: transient errors
+are retried, all attempts for a batch share `OTEL_EXPORTER_OTLP_TIMEOUT`, and
+when the run ends the failure is written to the audit file only, as
+`telemetry_export_failed`. A receiver that
 keeps the hashes is the copy outside the machine that shows a rewritten
 tail.
 
@@ -531,11 +533,14 @@ tail.
   secret gate covers what the implementer committed, not what the repository
   already contains. This was also true before, when these roles ran on the
   host with the same working directories.
-- **The budget covers only Claude.** Codex and Gemini report tokens but no
-  price; their calls are counted in `unpricedCalls` and are not limited by
-  `maxCostUsd`. A call stopped by timeout, deadline or cancellation reports
-  nothing, so its cost is not recorded and the budget can be exceeded by
-  that call.
+- **The budget is not a complete cost limit.** Codex and Gemini report tokens
+  but no cost. With a price from the operator the cost is an estimate, and
+  without one it is not limited by `maxCostUsd`. Only Claude can stop a call
+  at a cost limit. A call stopped by timeout, deadline or cancellation is
+  counted, but its cost is ukjent unless the provider reported it before it
+  exited; whether the real Claude CLI does so after SIGTERM is ukjent. Calls
+  without a complete cost are counted in `unpricedCalls`, and the budget can
+  be exceeded by them.
 - **Schema support per provider is partly ukjent.** Claude 2.1.352 sends the
   schema unchanged as the input schema of a `StructuredOutput` tool
   (verified against a local stub). Codex `--output-schema` is accepted by the
@@ -551,9 +556,10 @@ tail.
   whole tail with new hashes, or remove lines from the end, and the file
   still verifies. Compare `head` from `audit verify` with a copy kept
   elsewhere, or with the hashes the OTLP receiver got.
-- **The OTLP export is best effort.** It speaks only `http/json` and does not
-  retry: records lost to a failed receiver are not sent again, and the audit
-  file stays the source. The export sends the redacted events, with file
+- **The OTLP export is best effort.** It speaks only `http/json`. Transient
+  errors are retried within `OTEL_EXPORTER_OTLP_TIMEOUT`; after that the
+  records are not sent again, and the audit file stays the source. A retry
+  can deliver a record twice. The export sends the redacted events, with file
   paths, branch names, reasons and costs, to the receiver.
 - **A secret finding leaves no file.** The branch is kept in the local
   repository only; deleting it there removes the evidence.

@@ -13,7 +13,12 @@ interface GenerateContentRequest {
 
 interface FakeResponse {
   text: string | undefined;
-  usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
+  usageMetadata?: {
+    promptTokenCount?: number;
+    cachedContentTokenCount?: number;
+    candidatesTokenCount?: number;
+    thoughtsTokenCount?: number;
+  };
   modelVersion?: string;
 }
 
@@ -67,6 +72,25 @@ describe('GeminiProvider', () => {
     expect(req?.contents).toBe('se over diffen');
     expect(req?.config?.responseMimeType).toBe('application/json');
     expect(req?.config?.responseJsonSchema).toBe(schema);
+  });
+
+  it('P1-2: tankene er output, og med pris beregnes kostnaden', async () => {
+    generateContentMock.mockResolvedValue({
+      text: 'ok',
+      usageMetadata: {
+        promptTokenCount: 100,
+        cachedContentTokenCount: 40,
+        candidatesTokenCount: 4,
+        thoughtsTokenCount: 6,
+      },
+    });
+    const res = await new GeminiProvider(
+      config({ geminiPrice: { input: 1, output: 4, cached: 0.1 } })
+    ).run({ role: 'review', prompt: 'p', cwd: '/', timeoutMs: 1000 });
+    expect(res.outputTokens).toBe(10);
+    expect(res.cachedInputTokens).toBe(40);
+    expect(res.costUsd).toBeCloseTo((60 * 1 + 40 * 0.1 + 10 * 4) / 1e6, 10);
+    expect(res.costEstimated).toBe(true);
   });
 
   it('uten skjema: ingen responseMimeType', async () => {
