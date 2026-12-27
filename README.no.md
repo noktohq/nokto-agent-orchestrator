@@ -391,9 +391,17 @@ Kjør hele kontrollkjeden samlet:
 pnpm run lint && pnpm run format:check && pnpm run typecheck && pnpm run test && pnpm run build
 ```
 
-Testsuiten har 540 tester i 44 filer: 513 består, og 27 hoppes over fordi de krever ekte leverandør-binærfiler, Docker, en ekte gitleaks-binær eller betalte kall.
+Testsuiten har 623 tester i 48 filer: 596 består, og 27 hoppes over fordi de krever ekte leverandør-binærfiler, Docker, en ekte gitleaks-binær eller betalte kall.
 
 Testene for worktree-isolasjon og verifisering bruker ekte Git-repositorier i midlertidige kataloger, ikke mocks.
+
+CLI-en (`tests/cli.test.ts`) og MCP-serveren (`tests/mcp.test.ts`) testes ende til ende uten nett og nøkler: hver kommando og hvert verktøy kjører den ekte pipelinen mot et Git-repo med lokal bare-remote, falske `claude`- og `codex`-binærer (`tests/fixtures/fake-agent.mjs`) og en lokal falsk GitHub-API. MCP-testene bruker SDK-klienten, i samme prosess og over stdio. `tests/auditProbes.test.ts` kjører probene fra den tekniske revisjonen med de opprinnelige inndataene.
+
+Linjedekningen i `src/` skal være minst 85 % (`vitest.config.ts`). CI kjører suiten med dekning og feiler under kravet:
+
+```bash
+pnpm run test:coverage
+```
 
 Provider-adapterne testes med mocket prosesskjøring, og Gemini-adapteren med mocket SDK. Den ordinære testsuiten utfører derfor ingen betalte API-kall. gitleaks-laget testes med en falsk binær; med `NOKTO_GITLEAKS_TEST_BIN` satt til en ekte gitleaks kjører de samme testene også mot den (CI-jobben `security` laster ned 8.28.0 og kontrollerer SHA-256).
 
@@ -427,7 +435,8 @@ Observert direkte ved å kjøre kommandoene mot dette repoet:
 | `pnpm run lint`                                                            | Ren (ESLint)                                             |
 | `pnpm run format:check`                                                    | Ren (Prettier)                                           |
 | `pnpm run typecheck`                                                       | Ren (`tsc --noEmit`)                                     |
-| `pnpm run test`                                                            | 513 bestått, 27 hoppet over (44 testfiler)               |
+| `pnpm run test`                                                            | 596 bestått, 27 hoppet over (48 testfiler)               |
+| `pnpm run test:coverage`                                                   | 90,86 % linjedekning i `src/` (krav: 85 %)               |
 | CLI-kontrakttest (claude 2.1.352, codex 0.179.0)                           | 11 bestått                                               |
 | Sandbox-tester med Docker 29.9.3                                           | 38 bestått (6 filer, 11 mot ekte Docker)                 |
 | gitleaks-tester mot gitleaks 8.28.0                                        | 21 bestått                                               |
@@ -436,13 +445,20 @@ Observert direkte ved å kjøre kommandoene mot dette repoet:
 | `pnpm audit --prod --audit-level=high`                                     | Ingen kjente sårbarheter (se [SECURITY.md](SECURITY.md)) |
 
 CI (`.github/workflows/ci.yml`) kjører fire jobber på hver push til `main` og
-hver pull request: `validate` (lint, formattering, typecheck, test, bygg),
+hver pull request: `validate` (lint, formattering, typecheck, test med
+dekningskravet, bygg),
 `cli-contract` (installerer låste `claude`- og `codex`-versjoner og kjører
 CLI-kontrakttesten), `sandbox` (bygger `sandbox/Dockerfile`, starter begge
 CLI-ene under containerbegrensningene og kjører akseptansetestene for
 sandboxen) og `security` (`pnpm audit --prod --audit-level=high`,
 gitleaks-testene mot en låst gitleaks-versjon, deretter hemmelighetsskanning
 med `gitleaks`).
+
+`.github/workflows/e2e-smoke.yml` kjører hver mandag og ved behov: en oppgave
+på én fil fra kontrakt til pull request i et testrepo, med de ekte CLI-ene i
+sandboxen, kontrollert via GitHub-API-et og ryddet etterpå. Den gjør betalte
+modellkall og kjører først når et testrepo og hemmelighetene er satt opp (se
+[RUNBOOK.no.md](RUNBOOK.no.md#e2e-røyktest)). Den har ikke kjørt ennå.
 
 ## Kostnadskontroll
 

@@ -228,6 +228,33 @@ Every `claude -p` call (planning, validation, review), every `codex exec` call (
 
 Usage is stored in the task state (`usage`) and in the audit log (`provider_call` per call). Only Claude reports cost. Codex and Gemini report tokens but no price: their calls are counted in `unpricedCalls` and are not covered by `maxCostUsd`. A call stopped by timeout, deadline or cancellation reports nothing, so its cost is not recorded.
 
+## E2E smoke test
+
+`.github/workflows/e2e-smoke.yml` runs `scripts/e2eSmoke.ts` every Monday at 06:17 UTC and on demand (Actions → E2E smoke → Run workflow). It gives the orchestrator a one-file task in a test repository (`e2e/smoke-<run id>.md` with one fixed line) and runs it with the real CLIs in the sandbox and with gitleaks required. It then checks the result through the GitHub API: the PR is open and not merged, its head is the agent branch and its base the base branch, and it changes exactly that one file with exactly that line. Finally it closes the PR and deletes the agent branch. The audit trail is uploaded as an artifact and kept for 14 days.
+
+The job is skipped until the repository variable `E2E_REPO` is set.
+
+Setup, once:
+
+1. Create a private test repository. Copy `e2e/test-repo/scripts/e2e-check.mjs` from this repository to `scripts/e2e-check.mjs` on its base branch. This is the task's test command.
+2. Protect the base branch as in [Base-branch protection](#base-branch-protection). Without protection the smoke test stops before planning.
+3. Create a fine-grained token for the test repository only, with Contents, Pull requests and Issues set to read and write. Its owner must not be on the ruleset's bypass list.
+4. In this repository: Settings → Environments → New environment `e2e-smoke`, with the secrets `E2E_GITHUB_TOKEN` (the token), `E2E_ANTHROPIC_API_KEY` and `E2E_OPENAI_API_KEY`.
+5. Settings → Secrets and variables → Actions → Variables: `E2E_REPO` = `owner/name`. Optional: `E2E_BASE_BRANCH` (default `main`) and `E2E_MAX_COST_USD` (default 1, at most 5).
+6. Run the workflow once by hand and check the summary.
+
+Cost: each run makes paid calls. `E2E_MAX_COST_USD` caps the Claude calls (planning and review). Codex reports no price, so the implementation call is not covered by the cap. It is limited by `AGENT_CODEX_TIMEOUT_SEC` and the size of the task.
+
+Without paid calls the same script runs against fake agents and a fake GitHub in `tests/scripts/e2eSmoke.test.ts`. To run it by hand against a clone with push access:
+
+```bash
+E2E_REPO_DIR=/path/to/clone E2E_REPO=owner/name GITHUB_TOKEN=... pnpm exec tsx scripts/e2eSmoke.ts
+```
+
+`E2E_UNSAFE_HOST=1` runs the agents on the host instead of in the sandbox. `E2E_KEEP_PR=1` (workflow input `keep_pr`) leaves the PR and the branch open.
+
+A failed run names the phase and the failure kind. The audit artifact holds the full event history. A PR left open by a failed run can be closed on GitHub, and its `agent/` branch deleted.
+
 ## Incident handling
 
 1. **A run stops unexpectedly** — check `status --task-id <id>` for `failure` (kind and reason) and the last `failureReason`, and `audit/<id>.jsonl` for the full timestamped event history (secrets redacted).

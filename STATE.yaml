@@ -4,9 +4,10 @@ schema_version: 1
 project: nokto-agent-orchestrator — agentisk kodeleveranse via PR
 repo: noktohq/nokto-agent-orchestrator
 state: active
-phase: v1 i bruk; P0 og P1-1 til P1-4, P1-6 og P1-7 flettet til main etter revisjon desember 2026; P1-5 gjenstår
-now: 'PR #20 (STATE og nytt OG-bilde) flettet som f13d41e; CI og Pages-deploy grønne på main, og OG-bildet
-  er bekreftet publisert. Neste: P1-5'
+phase: v1 i bruk; P0 og P1-1 til P1-4, P1-6 og P1-7 flettet til main etter revisjon desember 2026; P1-5 i PR
+now: 'P1-5 ferdig på d763f86: 90,86 % linjedekning i src/ med krav på 85 % i CI, CLI- og MCP-tester mot
+  falske agenter, revisjonsprobene i suiten og ukentlig E2E-røyktest. I PR mot main, venter på CI og
+  menneskelig fletting. Røyktesten har ikke kjørt: testrepo og hemmeligheter mangler'
 next:
   - 'Verifiser med ekte modellkall: strukturert output med skjemaene (Codex --output-schema i OpenAI strict,
     blant annet minItems; Gemini responseJsonSchema med type-lister og additionalProperties), Codex sin egen
@@ -17,14 +18,18 @@ next:
     om fristen skal gjelde hele oppgaven på tvers av resume (i dag per kjøring)'
   - 'P1-4 rest: OTLP-eksporten har ingen retry og bare http/json; hashkjeden forankres eksternt bare via
     OTLP eller en kopi av head som operatøren lagrer'
-  - 'P1-5: testdekning for CLI og MCP (config dekket av tests/config.test.ts), og planlagt
-    ende-til-ende-røyktest mot testrepo'
+  - 'P1-5 rest: sett opp testrepo, token, miljøet e2e-smoke og E2E_REPO (RUNBOOK: E2E-røyktest), kjør
+    røyktesten for hånd og bekreft at den er grønn hver uke'
+  - 'Nettsiden (docs/index.html og docs/social-preview.png) viser 540 tester og 513 bestått, og brødteksten
+    195 beståtte tester; oppdater til tallene på main etter fletting'
   - Følg opp moderat advisory GHSA-g3hv-75wg-m249 i minimatch 10 (dev, via @typescript-eslint) når upstream
     tillater minimatch 11
 waiting:
   - 'Eier aktiverer ruleset på main (Settings → Rules: PR med minst 1 godkjenning, Block force pushes).
     Preflight stopper run/resume mot main til dette er gjort; verifiser med doctor --base-branch main.
     Sjekket 2026-12-27: ingen rulesets, og main har ingen klassisk grenbeskyttelse'
+  - 'Eier setter opp testrepo og hemmeligheter for E2E-røyktesten. Den gjør betalte modellkall: Claude
+    begrenses av E2E_MAX_COST_USD, Codex har ingen pris og begrenses bare av tidsgrensen'
 blockers: []
 decisions_needed: []
 done:
@@ -193,44 +198,53 @@ branch: main
 last_verified_commit: f13d41e
 last_checkpoint:
   at: '2026-12-27'
-  branch: main
-  commit: f13d41e
+  branch: nokto/intelligent-shannon-gwszpl
+  commit: d763f86
   dirty: false
   done:
-    - 'docs/social-preview.png: nytt OG-bilde 1280×640 i premiumdesignet med testtall fra main (540 tester,
-      513 bestått, 27 hoppet over, 07d0852); docs/index.html: og:description, og:image:alt og ny
-      twitter:image:alt, ?v=20261227 på og:image og twitter:image'
-    - 'STATE.yaml: P1-4, P1-6 og P1-7 registrert som flettet (6e46207); PR #20 registrert som flettet med
-      verifisert publisering'
+    - 'CLI og MCP testbare i samme prosess: src/cliProgram.ts (runCli) og src/mcp/tools.ts (createMcpServer);
+      src/cli.ts og src/mcp/server.ts er tynne inngangspunkt; ugyldig kontraktfil gir "Feil: ..." uten
+      stakkspor (ContractParseError)'
+    - 'tests/cli.test.ts (28) og tests/mcp.test.ts (13): hele pipelinen mot git-repo med lokal bare-remote,
+      falske claude- og codex-binærer (tests/fixtures/fake-agent.mjs) og falsk GitHub-API; MCP via
+      SDK-klienten i samme prosess og over stdio'
+    - 'tests/auditProbes.test.ts (32): de statiske probene fra revisjonen med opprinnelige inndata;
+      pipelineprobene A1–A6 lå allerede i pipeline.test.ts og resume.test.ts'
+    - 'scripts/e2eSmoke.ts og .github/workflows/e2e-smoke.yml (mandag 06:17 UTC og manuelt): én fil fra
+      kontrakt til PR i testrepo, ekte CLI-er i sandboxen, gitleaks påkrevd, kontroll av PR via GitHub-API,
+      deretter lukking og sletting av grenen; e2e/test-repo/scripts/e2e-check.mjs er testkommandoen'
+    - 'Dekningskrav 85 % linjer i src/ (vitest.config.ts, @vitest/coverage-v8 4.1.12), håndhevet i
+      CI-jobben validate; pnpm run test:coverage'
+    - 'README, README.no, RUNBOOK og RUNBOOK.no oppdatert (tester, dekning, oppsett av røyktesten)'
   verified:
-    - 'pnpm lint, format:check, typecheck, test (513 bestått, 27 hoppet over, 44 filer), build og gitleaks
-      på 67ee804 lokalt 2026-12-27; f13d41e har samme tre som 67ee804'
-    - 'CI for PR #20 (67ee804, kjøring 52051497790, forsøk 2) etter at GitHub opphevet fakturalåsen: alle
-      fire jobbene grønne, og testtallene i README stemmer'
-    - 'CI (kjøring 52054582229) og pages build and deployment (kjøring 52054580989) på main for f13d41e:
-      success'
-    - 'Publisert side hentet med LinkedIns user agent: HTTP 200 med de nye og:- og twitter:-taggene; bildet
-      HTTP 200, image/png, 383 556 byte, samme SHA-256 som docs/social-preview.png på main; robots.txt 404'
-    - 'Regelsett sjekket 2026-12-27: ingen rulesets, og main har ingen klassisk grenbeskyttelse'
+    - 'Lokalt på d763f86: lint, format:check, typecheck, test med dekning (596 bestått, 27 hoppet over,
+      48 filer), test:counts main, build og gitleaks 8.28.0 (staged og dir) rene'
+    - 'Linjedekning i src/: 90,86 % (2458/2705), fra 81,55 % (2198/2695); statements 88,54 %, branches
+      80,95 %, functions 89,43 %'
+    - 'Dekningskravet stopper kjøringen: med krav 95 % gir vitest exit 1'
+    - 'Røykskriptet mot falske agenter og falsk GitHub: PR med nøyaktig én fil, lukking og sletting av
+      grenen, stopp ved feil innhold, fil utenfor scope, ubeskyttet basegren, manglende sjekkskript og
+      budsjett brukt opp (tests/scripts/e2eSmoke.test.ts, 10/10)'
   not_verified:
+    - 'E2E-røyktesten med ekte CLI-er og modellkall: ikke kjørt (testrepo, token og nøkler finnes ikke)'
+    - 'Workflowen e2e-smoke.yml på GitHub (hoppes over til E2E_REPO er satt)'
+    - 'Dekning målt på Node 22 lokalt; CI kjører Node 20'
     - 'Lenkekortet i LinkedIn, Facebook og X etter ny henting (Post Inspector og Sharing Debugger krever
       innlogging)'
     - 'Social preview i repoinnstillingene (settes bare i GitHubs nettgrensesnitt)'
     - 'Ekte modellsvar med skjemaene: Codex --output-schema er bare tolket av CLI-en; om OpenAI strict godtar
       minItems er ukjent; Gemini responseJsonSchema med type-lister og additionalProperties er ukjent'
-    - 'Ekte modellkall og ende-til-ende-kjøring med alle roller i sandboxen; provider_call-spans fra en ekte
-      kjøring (pipelinetesten mocker modellrollene)'
     - Codex sin egen Linux-sandbox inne i containeren
     - 'Om Codex trenger chatgpt.com med API-nøkkel (den prøver å nå den)'
     - DNS fra containeren på internt nett
     - 'OTLP mot en kommersiell mottaker med autentisering (bare lokal collector uten headere er prøvd)'
     - Rootless Docker og Docker Desktop
   remaining:
+    - 'P1-5: første ekte kjøring av røyktesten og ukentlig grønn'
     - 'Pris for Codex og Gemini; kostnaden for et avbrutt kall registreres ikke'
     - 'Fristen gjelder per kjøring, ikke hele oppgaven på tvers av resume'
-    - 'P1-5'
   blockers: []
-  next_action: 'P1-5: testdekning for CLI og MCP, og planlagt ende-til-ende-røyktest mot testrepo'
+  next_action: 'CI og menneskelig fletting av P1-5-PR-en; deretter oppsett av testrepo for røyktesten'
 last_session: null
 security_findings:
   - what: allowedPaths håndheves ikke strukturelt mot implementerers diff (kjent gap)
@@ -311,7 +325,7 @@ security_findings:
     status: accepted
     ref: 'SECURITY.md: Known limitations'
     since: '2026-12-20'
-updated_at: '2026-12-27T04:12:13Z'
+updated_at: '2026-12-27T04:45:00Z'
 sources:
   - README.md
   - RUNBOOK.md

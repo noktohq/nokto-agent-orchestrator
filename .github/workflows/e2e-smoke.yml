@@ -1,0 +1,127 @@
+name: E2E smoke
+
+# P1-5: weekly end-to-end smoke test. Runs `nokto-agent run` on a one-file task in a test
+# repository, with the real agent CLIs in the Docker sandbox, and checks the resulting PR
+# through the GitHub API (scripts/e2eSmoke.ts). The PR is closed and the branch deleted
+# afterwards.
+#
+# This makes PAID model calls. E2E_MAX_COST_USD (default 1 USD, at most 5) caps the Claude
+# calls (planning, review). Codex reports no price, so the implementation call is not covered
+# by the cap; it is limited by AGENT_CODEX_TIMEOUT_SEC and the one-file task.
+# It runs only when the repository variable E2E_REPO is set. Secrets live in the
+# `e2e-smoke` environment. Setup: RUNBOOK.md, section "E2E smoke test".
+
+on:
+  schedule:
+    - cron: '17 6 * * 1' # Mondays 06:17 UTC
+  workflow_dispatch:
+    inputs:
+      keep_pr:
+        description: Leave the PR and the agent branch open
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-smoke
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    name: Task to PR against the test repository
+    if: github.repository == 'noktohq/nokto-agent-orchestrator' && vars.E2E_REPO != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: e2e-smoke
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Required secrets are set
+        env:
+          E2E_GITHUB_TOKEN: ${{ secrets.E2E_GITHUB_TOKEN }}
+          E2E_ANTHROPIC_API_KEY: ${{ secrets.E2E_ANTHROPIC_API_KEY }}
+          E2E_OPENAI_API_KEY: ${{ secrets.E2E_OPENAI_API_KEY }}
+        run: |
+          missing=""
+          for name in E2E_GITHUB_TOKEN E2E_ANTHROPIC_API_KEY E2E_OPENAI_API_KEY; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing secrets in the e2e-smoke environment:$missing"
+            exit 1
+          fi
+
+      # Same CLI versions as the contract test (src/providers/cliVersions.ts).
+      - name: Build the sandbox image
+        run: |
+          read -r CLAUDE_VERSION CODEX_VERSION < <(node --input-type=module -e \
+            "const m = await import('./dist/providers/cliVersions.js'); console.log(m.TESTED_CLI_VERSIONS.claude, m.TESTED_CLI_VERSIONS.codex)")
+          docker build -t nokto-agent-sandbox:e2e \
+            --build-arg "CLAUDE_CODE_VERSION=${CLAUDE_VERSION}" \
+            --build-arg "CODEX_VERSION=${CODEX_VERSION}" \
+            sandbox/
+
+      # Same pinned release and checksum as the security job in ci.yml.
+      - name: Install gitleaks
+        env:
+          GITLEAKS_VERSION: 8.28.0
+          GITLEAKS_SHA256: a65b5253807a68ac0cafa4414031fd740aeb55f54fb7e55f386acb52e6a840eb
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/gitleaks.tgz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tgz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/gitleaks"
+          tar -xzf "$RUNNER_TEMP/gitleaks.tgz" -C "$RUNNER_TEMP/gitleaks" gitleaks
+
+      # The token stays in this checkout's git config, so the orchestrator's push works.
+      - name: Check out the test repository
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.E2E_REPO }}
+          token: ${{ secrets.E2E_GITHUB_TOKEN }}
+          ref: ${{ vars.E2E_BASE_BRANCH || 'main' }}
+          path: e2e-target
+          fetch-depth: 0
+
+      - name: Smoke test
+        run: pnpm exec tsx scripts/e2eSmoke.ts
+        env:
+          E2E_REPO_DIR: ${{ github.workspace }}/e2e-target
+          E2E_REPO: ${{ vars.E2E_REPO }}
+          E2E_BASE_BRANCH: ${{ vars.E2E_BASE_BRANCH || 'main' }}
+          E2E_MAX_COST_USD: ${{ vars.E2E_MAX_COST_USD || '1' }}
+          E2E_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+          E2E_KEEP_PR: ${{ inputs.keep_pr && '1' || '0' }}
+          GITHUB_TOKEN: ${{ secrets.E2E_GITHUB_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.E2E_ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.E2E_OPENAI_API_KEY }}
+          AGENT_SANDBOX_IMAGE: nokto-agent-sandbox:e2e
+          AGENT_GITLEAKS: required
+          AGENT_GITLEAKS_BIN: ${{ runner.temp }}/gitleaks/gitleaks
+          AGENT_ORCH_STATE_DIR: ${{ runner.temp }}/e2e-state
+          AGENT_ORCH_AUDIT_DIR: ${{ runner.temp }}/e2e-audit
+
+      - name: Upload the audit trail
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-audit-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/e2e-audit
+          if-no-files-found: ignore
+          retention-days: 14

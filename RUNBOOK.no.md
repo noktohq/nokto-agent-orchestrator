@@ -228,6 +228,33 @@ Hvert `claude -p`-kall (planlegging, validering, gjennomgang), hvert `codex exec
 
 Bruken lagres i oppgavestatus (`usage`) og i auditloggen (`provider_call` per kall). Bare Claude rapporterer kostnad. Codex og Gemini rapporterer tokens, men ikke pris: kallene deres telles i `unpricedCalls` og dekkes ikke av `maxCostUsd`. Et kall som stoppes av timeout, frist eller kansellering, rapporterer ingenting, så kostnaden registreres ikke.
 
+## E2E-røyktest
+
+`.github/workflows/e2e-smoke.yml` kjører `scripts/e2eSmoke.ts` hver mandag kl. 06:17 UTC og ved behov (Actions → E2E smoke → Run workflow). Den gir orkestratoren en oppgave på én fil i et testrepo (`e2e/smoke-<kjørings-id>.md` med én fast linje) og kjører den med de ekte CLI-ene i sandboxen og med gitleaks påkrevd. Deretter kontrollerer den resultatet via GitHub-API-et: PR-en er åpen og ikke flettet, head er agentgrenen og base er basegrenen, og den endrer nøyaktig den ene filen med nøyaktig den linjen. Til slutt lukkes PR-en og agentgrenen slettes. Revisjonssporet lastes opp som artefakt og beholdes i 14 dager.
+
+Jobben hoppes over til repovariabelen `E2E_REPO` er satt.
+
+Oppsett, én gang:
+
+1. Lag et privat testrepo. Kopier `e2e/test-repo/scripts/e2e-check.mjs` fra dette repoet til `scripts/e2e-check.mjs` på basegrenen der. Det er testkommandoen i oppgaven.
+2. Beskytt basegrenen som i [Grenbeskyttelse for basegrenen](#grenbeskyttelse-for-basegrenen). Uten beskyttelse stopper røyktesten før planlegging.
+3. Lag et finmasket token bare for testrepoet, med Contents, Pull requests og Issues satt til lese og skrive. Eieren skal ikke stå på unntakslisten i regelsettet.
+4. I dette repoet: Settings → Environments → New environment `e2e-smoke`, med hemmelighetene `E2E_GITHUB_TOKEN` (tokenet), `E2E_ANTHROPIC_API_KEY` og `E2E_OPENAI_API_KEY`.
+5. Settings → Secrets and variables → Actions → Variables: `E2E_REPO` = `eier/navn`. Valgfritt: `E2E_BASE_BRANCH` (standard `main`) og `E2E_MAX_COST_USD` (standard 1, høyst 5).
+6. Kjør workflowen én gang for hånd og sjekk sammendraget.
+
+Kostnad: hver kjøring gjør betalte kall. `E2E_MAX_COST_USD` begrenser Claude-kallene (planlegging og gjennomgang). Codex rapporterer ingen pris, så implementeringskallet dekkes ikke av grensen. Det begrenses av `AGENT_CODEX_TIMEOUT_SEC` og størrelsen på oppgaven.
+
+Uten betalte kall kjører det samme skriptet mot falske agenter og en falsk GitHub i `tests/scripts/e2eSmoke.test.ts`. For å kjøre det for hånd mot en klon med push-tilgang:
+
+```bash
+E2E_REPO_DIR=/sti/til/klon E2E_REPO=eier/navn GITHUB_TOKEN=... pnpm exec tsx scripts/e2eSmoke.ts
+```
+
+`E2E_UNSAFE_HOST=1` kjører agentene på verten i stedet for i sandboxen. `E2E_KEEP_PR=1` (workflow-input `keep_pr`) lar PR-en og grenen stå.
+
+En feilet kjøring oppgir fasen og feiltypen. Revisjonsartefakten har hele hendelseshistorikken. En PR som en feilet kjøring lot stå, kan lukkes på GitHub og `agent/`-grenen slettes.
+
 ## Incident-håndtering
 
 1. **Kjøring stopper uventet** — sjekk `status --task-id <id>` for `failure` (type og årsak) og siste `failureReason`, og `audit/<id>.jsonl` for full tidsstemplet hendelseshistorikk (hemmeligheter redigert).
