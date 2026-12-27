@@ -5,10 +5,9 @@ project: nokto-agent-orchestrator — agentisk kodeleveranse via PR
 repo: noktohq/nokto-agent-orchestrator
 state: active
 phase: v1 i bruk; P0 og P1-1 til P1-7 flettet til main etter revisjon desember 2026
-now: 'P1-2 rest og P1-4 rest ligger på grenen nokto/gracious-maxwell-5q9uma, ikke flettet: pris for Codex og
-  Gemini, stoppede kall registreres, maxTotalMinutes på tvers av resume og retry i OTLP-eksporten. v2.0.0 er
-  klargjort på main (PR #25), men ikke tagget; v1.0.0 er siste utgivelse. Røyktesten har ikke kjørt: eier må
-  sette opp testrepo og hemmeligheter'
+now: 'P1-2 rest og P1-4 rest er flettet til main (PR #26, 10391ae). v2.0.0 er klargjort på main (PR #25), men
+  ikke tagget; v1.0.0 er siste utgivelse. Røyktesten har ikke kjørt: eier må sette opp testrepo og
+  hemmeligheter'
 next:
   - 'Utgi v2.0.0 etter RUNBOOK: Utgivelse. Røyktesten skal være grønn på main før tagging, og
     docs/index.html oppdateres etter at taggen finnes'
@@ -17,8 +16,6 @@ next:
     Linux-sandbox inne i containeren, og om Codex trenger chatgpt.com med API-nøkkel'
   - 'Verifiser DNS fra containeren på internt Docker-nett som mulig eksfiltreringskanal (ukjent; testverten
     har ingen ekstern DNS)'
-  - 'Etter fletting av P1-2 og P1-4 rest: oppdater testtallene på nettsiden (docs/index.html og
-    docs/social-preview.png viser 623 tester, 596 bestått)'
   - 'Verifiser med ekte Claude-kall om CLI-en skriver resultatet med kostnad etter SIGTERM (ukjent). Gjør den
     ikke det, telles et stoppet kall i unpricedCalls uten kostnad'
   - 'P1-4 rest: OTLP-eksporten har bare http/json; hashkjeden forankres eksternt bare via OTLP eller en kopi
@@ -30,17 +27,22 @@ waiting:
     Preflight stopper run/resume mot main til dette er gjort; verifiser med doctor --base-branch main.
     Sjekket 2026-12-27: ingen rulesets, og main har ingen klassisk grenbeskyttelse'
   - 'Eier setter opp testrepo og hemmeligheter for E2E-røyktesten. Den gjør betalte modellkall: Claude
-    begrenses av E2E_MAX_COST_USD, Codex har ingen pris og begrenses bare av tidsgrensen'
+    begrenses av E2E_MAX_COST_USD, workflowen setter ingen pris for Codex, som begrenses av tidsgrensen'
 blockers: []
 decisions_needed: []
 done:
+  - what: 'Nettside etter PR #26: docs/index.html og docs/social-preview.png med 657 tester i 49 filer, 630
+      bestått, 27 hoppet over og 91,14 % linjedekning; ?v=20261227-3 på bilde-URL-ene'
+    at: '2026-12-27'
+    evidence: 'Tallene er fra CI-jobben validate på 10391ae. I bildet er bare tallfeltene i bunnen tegnet om;
+      samme metode gjenskaper det gamle bildet med høyst 2 av 255 i avvik per fargekanal'
   - what: 'P1-2 rest: operatørens pris for Codex og Gemini (AGENT_CODEX_PRICE_USD_PER_MTOK,
       AGENT_GEMINI_PRICE_USD_PER_MTOK) regnes med i maxCostUsd, tanketokens fra Gemini telles som output,
       stoppede kall telles og auditeres, og constraints.maxTotalMinutes begrenser kjøretiden på tvers av
       resume. P1-4 rest: retry av forbigående feil i OTLP-eksporten innenfor OTEL_EXPORTER_OTLP_TIMEOUT'
     at: '2026-12-27'
-    evidence: 'Grenen nokto/gracious-maxwell-5q9uma; vitest 49 filer, 630 bestått, 27 hoppet over; stoppet
-      kall kontrollert mot en ekte prosess som svarer på SIGTERM, og en som ikke gjør det'
+    evidence: 'PR #26, merge-commit 10391ae på main; CI og pages build and deployment grønne på 10391ae;
+      vitest 49 filer, 630 bestått, 27 hoppet over; linjedekning 91,14 % i src/; stoppet kall kontrollert mot en ekte prosess som svarer på SIGTERM, og en som ikke gjør det'
   - what: 'Avhengigheter: @typescript-eslint 8.77.0, minimatch 11.0.19, semver 7.8.6 og hono 4.13.28
       (overstyring ^4.13.26, siden MCP-SDK-en krever hono 4.x); fire advisories lukket'
     at: '2026-12-27'
@@ -222,24 +224,20 @@ environment:
 production_status: unknown
 production_note: deploy/cloudrun finnes; om Cloud Run-tjenesten kjører nå er ukjent.
 branch: main
-last_verified_commit: 803de50
+last_verified_commit: 10391ae
 last_checkpoint:
   at: '2026-12-27'
   branch: nokto/gracious-maxwell-5q9uma
-  commit: 803de50
+  commit: 10391ae
   dirty: false
   done:
-    - 'P1-2 rest (803de50): pris for Codex og Gemini, stoppede kall telles og auditeres, maxTotalMinutes'
-    - 'P1-4 rest (803de50): retry i OTLP-eksporten'
+    - 'PR #26 flettet til main (10391ae): P1-2 rest og P1-4 rest'
+    - 'Nettside og delingsbilde med testtallene fra main'
   verified:
-    - 'Lokalt: lint, format:check, typecheck, build, test med dekning (630 bestått, 27 hoppet over, 49 filer),
-      test:counts main og pnpm audit rene'
-    - 'Linjedekning i src/: 91,14 % (2543/2790)'
-    - 'Stoppet kall mot en ekte prosess: kostnaden kommer med når prosessen skriver resultatet etter SIGTERM;
-      ellers telles kallet i unpricedCalls'
+    - 'CI på main (10391ae): validate, cli-contract, sandbox og security grønne; Pages-deploy grønn'
+    - 'Lokalt: lint, format:check, typecheck, test (630 bestått, 27 hoppet over, 49 filer); siden i Chromium
+      ved 1280 og 390 px uten horisontal overflyt og uten sidefeil'
   not_verified:
-    - 'Kontrakt-, sandbox- og gitleaks-testene lokalt i denne økten (ingen Docker-daemon eller gitleaks);
-      CI kjører dem'
     - 'E2E-røyktesten med ekte CLI-er og modellkall: ikke kjørt (testrepo, token og nøkler finnes ikke)'
     - 'Workflowen e2e-smoke.yml på GitHub (hoppes over til E2E_REPO er satt)'
     - 'Lenkekortet i LinkedIn, Facebook og X etter ny henting (Post Inspector og Sharing Debugger krever
@@ -255,8 +253,7 @@ last_checkpoint:
   remaining:
     - 'v2.0.0: grønn røyktest, dato i CHANGELOG.md, tag, GitHub-utgivelse og docs/index.html'
     - 'P1-5: første ekte kjøring av røyktesten og ukentlig grønn'
-    - 'Pris for Codex og Gemini; kostnaden for et avbrutt kall registreres ikke'
-    - 'Fristen gjelder per kjøring, ikke hele oppgaven på tvers av resume'
+    - 'P1-2: bekreft med et ekte kall om Claude oppgir kostnaden når det stoppes'
   blockers: []
   next_action: 'Eier setter opp testrepo, token, miljøet e2e-smoke og E2E_REPO (RUNBOOK: E2E-røyktest); deretter første kjøring av røyktesten for hånd, og så utgivelse av v2.0.0'
 last_session: null
@@ -340,7 +337,7 @@ security_findings:
     status: accepted
     ref: 'SECURITY.md: Known limitations'
     since: '2026-12-20'
-updated_at: '2026-12-27T06:20:00Z'
+updated_at: '2026-12-27T08:30:00Z'
 sources:
   - README.md
   - RUNBOOK.md
