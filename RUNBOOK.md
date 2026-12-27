@@ -238,7 +238,7 @@ The job is skipped until the repository variable `E2E_REPO` is set.
 
 Setup, once:
 
-1. Create a private test repository. Copy `e2e/test-repo/scripts/e2e-check.mjs` from this repository to `scripts/e2e-check.mjs` on its base branch. This is the task's test command.
+1. Create a test repository. It must be public unless the account has a paid GitHub plan: without one, GitHub offers no rulesets or branch protection in private repositories, and step 2 is not possible. The repository holds only the test command and the test PRs, no secrets. Copy `e2e/test-repo/scripts/e2e-check.mjs` from this repository to `scripts/e2e-check.mjs` on its base branch. This is the task's test command.
 2. Protect the base branch as in [Base-branch protection](#base-branch-protection). Without protection the smoke test stops before planning.
 3. Create a fine-grained token for the test repository only, with Contents, Pull requests and Issues set to read and write. Its owner must not be on the ruleset's bypass list.
 4. In this repository: Settings → Environments → New environment `e2e-smoke`, with the secrets `E2E_GITHUB_TOKEN` (the token), `E2E_ANTHROPIC_API_KEY` and `E2E_OPENAI_API_KEY`.
