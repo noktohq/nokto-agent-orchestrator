@@ -12,29 +12,29 @@
     <meta property="og:title" content="NOKTO Agent Orchestrator v1.0.0" />
     <meta
       property="og:description"
-      content="Automatisert programvareutvikling. Tre AI-leverandører. Menneskelig kontroll. 513 beståtte tester i CI på main."
+      content="Automatisert programvareutvikling. Tre AI-leverandører. Menneskelig kontroll. 596 beståtte tester i CI på main."
     />
     <meta property="og:url" content="https://noktohq.github.io/nokto-agent-orchestrator/" />
     <meta
       property="og:image"
-      content="https://noktohq.github.io/nokto-agent-orchestrator/social-preview.png?v=20261227"
+      content="https://noktohq.github.io/nokto-agent-orchestrator/social-preview.png?v=20261227-2"
     />
     <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="1280" />
     <meta property="og:image:height" content="640" />
     <meta
       property="og:image:alt"
-      content="NOKTO Agent Orchestrator. Du bestemmer. 540 tester på main, 513 bestått, MIT-lisens. Claude Code, Codex og Gemini."
+      content="NOKTO Agent Orchestrator. Du bestemmer. 623 tester på main, 596 bestått, 90,86 % linjedekning, MIT-lisens. Claude Code, Codex og Gemini."
     />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="NOKTO Agent Orchestrator v1.0.0" />
     <meta
       name="twitter:image"
-      content="https://noktohq.github.io/nokto-agent-orchestrator/social-preview.png?v=20261227"
+      content="https://noktohq.github.io/nokto-agent-orchestrator/social-preview.png?v=20261227-2"
     />
     <meta
       name="twitter:image:alt"
-      content="NOKTO Agent Orchestrator. Du bestemmer. 540 tester på main, 513 bestått, MIT-lisens. Claude Code, Codex og Gemini."
+      content="NOKTO Agent Orchestrator. Du bestemmer. 623 tester på main, 596 bestått, 90,86 % linjedekning, MIT-lisens. Claude Code, Codex og Gemini."
     />
     <link rel="icon" href="data:," />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -419,7 +419,7 @@
             <a href="https://github.com/noktohq/nokto-agent-orchestrator/releases/tag/v1.0.0"
               >v1.0.0</a
             ><span class="stat-sep">·</span> <a href="#arbeidsflyt">10 steg</a
-            ><span class="stat-sep">·</span> <a href="#testing">195 beståtte tester</a
+            ><span class="stat-sep">·</span> <a href="#testing">596 beståtte tester på main</a
             ><span class="stat-sep">·</span> <a href="#sikkerhet">argv-only exec</a
             ><span class="stat-sep">·</span>
             <a href="#sikkerhet">aldri auto-merge</a>
@@ -723,12 +723,19 @@ npm install github:noktohq/nokto-agent-orchestrator#v1.0.0</pre>
           <pre class="codeblock">
 pnpm run lint && pnpm run format:check && pnpm run typecheck && pnpm run test && pnpm run build</pre>
           <p class="lede" style="margin-bottom: 0">
-            v1.0.0: 195 bestått, 1 hoppet over, fordelt på 23 testfiler. Lint, formatering,
-            typekontroll, build, produksjonsavhengighetssjekk og hemmelighetsskanning bestod i
-            <a href="https://github.com/noktohq/nokto-agent-orchestrator/actions/runs/43450257497"
-              >CI 13. november 2026</a
-            >. Worktree-testene bruker ekte midlertidige Git-repositorier. AI-leverandørene testes
-            med mocks; betalte live-integrasjonstester ble ikke kjørt i CI.
+            På main: 623 tester i 48 filer, 596 bestått og 27 hoppet over. De som hoppes over,
+            krever ekte leverandør-CLI-er, Docker, en ekte gitleaks-binær eller betalte kall.
+            Linjedekningen i <code>src/</code> er 90,86&nbsp;%, og CI feiler under 85&nbsp;%.
+            <a
+              href="https://github.com/noktohq/nokto-agent-orchestrator/actions/workflows/ci.yml?query=branch%3Amain"
+              >CI</a
+            >
+            kjører lint, formatering, typekontroll, tester med dekningskrav, build, kontrakttest mot
+            låste versjoner av claude og codex, sandbox-tester mot ekte Docker,
+            produksjonsavhengighetssjekk og hemmelighetsskanning på hver push til main og hver pull
+            request. Worktree-testene bruker ekte midlertidige Git-repositorier. CLI og MCP testes
+            ende til ende mot falske agenter og en falsk GitHub. Den ordinære CI-en gjør ingen
+            betalte kall.
           </p>
         </section>
 
