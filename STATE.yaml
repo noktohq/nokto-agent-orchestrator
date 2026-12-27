@@ -4,10 +4,10 @@ schema_version: 1
 project: nokto-agent-orchestrator — agentisk kodeleveranse via PR
 repo: noktohq/nokto-agent-orchestrator
 state: active
-phase: v1 i bruk; P0 og P1-1 til P1-4, P1-6 og P1-7 flettet til main etter revisjon desember 2026; P1-5 i PR
-now: 'P1-5 ferdig på d763f86: 90,86 % linjedekning i src/ med krav på 85 % i CI, CLI- og MCP-tester mot
-  falske agenter, revisjonsprobene i suiten og ukentlig E2E-røyktest. I PR mot main, venter på CI og
-  menneskelig fletting. Røyktesten har ikke kjørt: testrepo og hemmeligheter mangler'
+phase: v1 i bruk; P0 og P1-1 til P1-7 flettet til main etter revisjon desember 2026
+now: 'PR #22 (P1-5) flettet som ba41565; CI og Pages-deploy grønne på main. Nettsidens testtall og OG-bilde
+  oppdatert på 2257d63 i ny PR mot main, venter på CI og menneskelig fletting. Røyktesten har ikke kjørt:
+  testrepo og hemmeligheter mangler'
 next:
   - 'Verifiser med ekte modellkall: strukturert output med skjemaene (Codex --output-schema i OpenAI strict,
     blant annet minItems; Gemini responseJsonSchema med type-lister og additionalProperties), Codex sin egen
@@ -20,8 +20,6 @@ next:
     OTLP eller en kopi av head som operatøren lagrer'
   - 'P1-5 rest: sett opp testrepo, token, miljøet e2e-smoke og E2E_REPO (RUNBOOK: E2E-røyktest), kjør
     røyktesten for hånd og bekreft at den er grønn hver uke'
-  - 'Nettsiden (docs/index.html og docs/social-preview.png) viser 540 tester og 513 bestått, og brødteksten
-    195 beståtte tester; oppdater til tallene på main etter fletting'
   - Følg opp moderat advisory GHSA-g3hv-75wg-m249 i minimatch 10 (dev, via @typescript-eslint) når upstream
     tillater minimatch 11
 waiting:
@@ -33,6 +31,12 @@ waiting:
 blockers: []
 decisions_needed: []
 done:
+  - what: 'P1-5: CLI og MCP testbare i samme prosess (src/cliProgram.ts, src/mcp/tools.ts); tests/cli.test.ts,
+      tests/mcp.test.ts og tests/auditProbes.test.ts mot falske agenter og falsk GitHub; dekningskrav 85 %
+      linjer i src/ i CI-jobben validate; scripts/e2eSmoke.ts og ukentlig .github/workflows/e2e-smoke.yml'
+    at: '2026-12-27'
+    evidence: 'PR #22, merge-commit ba41565 på main; CI og pages build and deployment grønne på ba41565; vitest
+      48 filer, 596 bestått, 27 hoppet over; linjedekning 90,86 % i src/'
   - what: 'Nettside: nytt OG-bilde (docs/social-preview.png, 1280×640, 384 KB) i samme design som
       premiumvideoen, med testtall fra main (540 tester, 513 bestått, 27 hoppet over, 07d0852);
       og:description, og:image:alt og ny twitter:image:alt oppdatert; ?v=20261227 på bilde-URL-ene
@@ -195,11 +199,11 @@ environment:
 production_status: unknown
 production_note: deploy/cloudrun finnes; om Cloud Run-tjenesten kjører nå er ukjent.
 branch: main
-last_verified_commit: f13d41e
+last_verified_commit: ba41565
 last_checkpoint:
   at: '2026-12-27'
   branch: nokto/intelligent-shannon-gwszpl
-  commit: d763f86
+  commit: 2257d63
   dirty: false
   done:
     - 'CLI og MCP testbare i samme prosess: src/cliProgram.ts (runCli) og src/mcp/tools.ts (createMcpServer);
@@ -216,12 +220,19 @@ last_checkpoint:
     - 'Dekningskrav 85 % linjer i src/ (vitest.config.ts, @vitest/coverage-v8 4.1.12), håndhevet i
       CI-jobben validate; pnpm run test:coverage'
     - 'README, README.no, RUNBOOK og RUNBOOK.no oppdatert (tester, dekning, oppsett av røyktesten)'
+    - 'Nettsiden (2257d63): docs/social-preview.png med 623 tester, 596 bestått, 27 hoppet over og
+      LINJEDEKNING 90,86 % i stedet for COMMIT; docs/index.html: og:description, og:image:alt,
+      twitter:image:alt, ?v=20261227-2, statuslinjen (var 195 fra v1.0.0) og Testing-avsnittet om main'
   verified:
     - 'Lokalt på d763f86: lint, format:check, typecheck, test med dekning (596 bestått, 27 hoppet over,
       48 filer), test:counts main, build og gitleaks 8.28.0 (staged og dir) rene'
     - 'Linjedekning i src/: 90,86 % (2458/2705), fra 81,55 % (2198/2695); statements 88,54 %, branches
       80,95 %, functions 89,43 %'
     - 'Dekningskravet stopper kjøringen: med krav 95 % gir vitest exit 1'
+    - 'CI for PR #22 (8eed3bf): alle fire jobbene grønne; flettet som ba41565, der CI og pages build and
+      deployment er grønne'
+    - 'Nettsiden lokalt i Chromium, 1280 og 390 px bredde: ingen horisontal overflyt, ingen sidefeil;
+      OG-bildet 1280×640 med lastede fonter og uten overlapp; ingen 513, 540, 195 eller 07d0852 igjen'
     - 'Røykskriptet mot falske agenter og falsk GitHub: PR med nøyaktig én fil, lukking og sletting av
       grenen, stopp ved feil innhold, fil utenfor scope, ubeskyttet basegren, manglende sjekkskript og
       budsjett brukt opp (tests/scripts/e2eSmoke.test.ts, 10/10)'
@@ -229,6 +240,7 @@ last_checkpoint:
     - 'E2E-røyktesten med ekte CLI-er og modellkall: ikke kjørt (testrepo, token og nøkler finnes ikke)'
     - 'Workflowen e2e-smoke.yml på GitHub (hoppes over til E2E_REPO er satt)'
     - 'Dekning målt på Node 22 lokalt; CI kjører Node 20'
+    - 'Publisert side og lenkekort etter fletting (Pages-deploy og ny henting hos LinkedIn, Facebook og X)'
     - 'Lenkekortet i LinkedIn, Facebook og X etter ny henting (Post Inspector og Sharing Debugger krever
       innlogging)'
     - 'Social preview i repoinnstillingene (settes bare i GitHubs nettgrensesnitt)'
@@ -244,7 +256,7 @@ last_checkpoint:
     - 'Pris for Codex og Gemini; kostnaden for et avbrutt kall registreres ikke'
     - 'Fristen gjelder per kjøring, ikke hele oppgaven på tvers av resume'
   blockers: []
-  next_action: 'CI og menneskelig fletting av P1-5-PR-en; deretter oppsett av testrepo for røyktesten'
+  next_action: 'CI og menneskelig fletting av nettside-PR-en; deretter oppsett av testrepo for røyktesten'
 last_session: null
 security_findings:
   - what: allowedPaths håndheves ikke strukturelt mot implementerers diff (kjent gap)
@@ -325,7 +337,7 @@ security_findings:
     status: accepted
     ref: 'SECURITY.md: Known limitations'
     since: '2026-12-20'
-updated_at: '2026-12-27T04:45:00Z'
+updated_at: '2026-12-27T04:55:00Z'
 sources:
   - README.md
   - RUNBOOK.md
