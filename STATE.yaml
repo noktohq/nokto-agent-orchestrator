@@ -5,12 +5,9 @@ project: nokto-agent-orchestrator — agentisk kodeleveranse via PR
 repo: noktohq/nokto-agent-orchestrator
 state: active
 phase: v1 i bruk; P0 og P1-1 til P1-7 flettet til main etter revisjon desember 2026
-now: 'P1-2 rest og P1-4 rest er flettet til main (PR #26, 10391ae). v2.0.0 er klargjort på main (PR #25), men
-  ikke tagget; v1.0.0 er siste utgivelse. Testrepoet for røyktesten er
-  opprettet, men ikke beskyttet, og røyktesten har ikke kjørt'
+now: 'v2.0.0 er utgitt (tag på 7607287). Eier besluttet å utgi uten E2E-røyktesten, så versjonen er ikke kjørt
+  ende til ende med ekte modellkall. Røyktesten er satt på vent'
 next:
-  - 'Utgi v2.0.0 etter RUNBOOK: Utgivelse. Røyktesten skal være grønn på main før tagging, og
-    docs/index.html oppdateres etter at taggen finnes'
   - 'Verifiser med ekte modellkall: strukturert output med skjemaene (Codex --output-schema i OpenAI strict,
     blant annet minItems; Gemini responseJsonSchema med type-lister og additionalProperties), Codex sin egen
     Linux-sandbox inne i containeren, og om Codex trenger chatgpt.com med API-nøkkel'
@@ -20,19 +17,24 @@ next:
     ikke det, telles et stoppet kall i unpricedCalls uten kostnad'
   - 'P1-4 rest: OTLP-eksporten har bare http/json; hashkjeden forankres eksternt bare via OTLP eller en kopi
     av head som operatøren lagrer'
-  - 'P1-5 rest: testrepoet noktohq/nokto-e2e-test finnes, med testkommandoen på main (50ca7bb). Gjenstår:
-    gjør det offentlig, ruleset på main der, token, miljøet e2e-smoke og E2E_REPO (RUNBOOK: E2E-røyktest),
-    kjør røyktesten for hånd og bekreft at den er grønn hver uke'
+  - 'P1-5 rest (på vent etter eiers beslutning): testrepoet noktohq/nokto-e2e-test er offentlig, med
+    testkommandoen på main (50ca7bb), men uten ruleset. Gjenstår: ruleset på main der, token, miljøet
+    e2e-smoke og E2E_REPO (RUNBOOK: E2E-røyktest), og første kjøring for hånd'
 waiting:
   - 'Eier aktiverer ruleset på main (Settings → Rules: PR med minst 1 godkjenning, Block force pushes).
     Preflight stopper run/resume mot main til dette er gjort; verifiser med doctor --base-branch main.
     Sjekket 2026-12-27: ingen rulesets, og main har ingen klassisk grenbeskyttelse'
-  - 'Eier gjør testrepoet offentlig, beskytter main der og legger inn hemmelighetene for E2E-røyktesten
-    (agentøkten har ikke tilgang til repoinnstillinger, rulesets eller hemmeligheter). Røyktesten gjør betalte modellkall: Claude
-    begrenses av E2E_MAX_COST_USD, workflowen setter ingen pris for Codex, som begrenses av tidsgrensen'
 blockers: []
 decisions_needed: []
 done:
+  - what: 'v2.0.0 utgitt: CHANGELOG.md, tag, GitHub-utgivelse og docs/index.html. Installasjon fra GitHub med
+      npm krever npm 11 (feil i npm 10, også for v1.0.0)'
+    at: '2026-12-27'
+    evidence: 'PR #29, tag v2.0.0 på 7607287 med grønn CI; pakken installert fra samme commit med npm 11 gir
+      nokto-agent --version = 2.0.0'
+  - what: 'Samlet kjøretid lagres aldri lavere enn grensen når den er brukt opp (timer 1 ms for tidlig)'
+    at: '2026-12-27'
+    evidence: 'PR #28, merge-commit 99a73d0 på main; testen feiler uten rettelsen og består med den'
   - what: 'Nettside etter PR #26: docs/index.html og docs/social-preview.png med 657 tester i 49 filer, 630
       bestått, 27 hoppet over og 91,14 % linjedekning; ?v=20261227-3 på bilde-URL-ene'
     at: '2026-12-27'
@@ -226,22 +228,22 @@ environment:
 production_status: unknown
 production_note: deploy/cloudrun finnes; om Cloud Run-tjenesten kjører nå er ukjent.
 branch: main
-last_verified_commit: 10391ae
+last_verified_commit: 7607287
 last_checkpoint:
   at: '2026-12-27'
   branch: nokto/gracious-maxwell-5q9uma
-  commit: 10391ae
+  commit: 7607287
   dirty: false
   done:
-    - 'PR #26 flettet til main (10391ae): P1-2 rest og P1-4 rest'
-    - 'Nettside og delingsbilde med testtallene fra main'
+    - 'v2.0.0 utgitt fra 7607287'
+    - 'Nettsiden oppdatert til v2.0.0'
   verified:
-    - 'CI på main (10391ae): validate, cli-contract, sandbox og security grønne; Pages-deploy grønn'
-    - 'Lokalt: lint, format:check, typecheck, test (630 bestått, 27 hoppet over, 49 filer); siden i Chromium
-      ved 1280 og 390 px uten horisontal overflyt og uten sidefeil'
+    - 'CI på 7607287: validate, cli-contract, sandbox og security grønne'
+    - 'Installasjon fra 7607287 med npm 11; pnpm 9.15.0 og pnpm 10 prøvd på 5f5608c, npm 10.9.9 feiler'
+    - 'Siden i Chromium ved 1280 og 390 px uten horisontal overflyt og uten sidefeil'
   not_verified:
-    - 'E2E-røyktesten med ekte CLI-er og modellkall: ikke kjørt (testrepoet er privat og
-      ubeskyttet; token og nøkler er ikke lagt inn)'
+    - 'E2E-røyktesten med ekte CLI-er og modellkall: ikke kjørt (testrepoet mangler
+      ruleset; token og nøkler er ikke lagt inn)'
     - 'Workflowen e2e-smoke.yml på GitHub (hoppes over til E2E_REPO er satt)'
     - 'Lenkekortet i LinkedIn, Facebook og X etter ny henting (Post Inspector og Sharing Debugger krever
       innlogging)'
@@ -254,11 +256,10 @@ last_checkpoint:
     - 'OTLP mot en kommersiell mottaker med autentisering (bare lokal collector uten headere er prøvd)'
     - Rootless Docker og Docker Desktop
   remaining:
-    - 'v2.0.0: grønn røyktest, dato i CHANGELOG.md, tag, GitHub-utgivelse og docs/index.html'
     - 'P1-5: første ekte kjøring av røyktesten og ukentlig grønn'
     - 'P1-2: bekreft med et ekte kall om Claude oppgir kostnaden når det stoppes'
   blockers: []
-  next_action: 'Eier gjør testrepoet offentlig, beskytter main der og setter opp token, miljøet e2e-smoke og E2E_REPO (RUNBOOK: E2E-røyktest); deretter første kjøring av røyktesten for hånd, og så utgivelse av v2.0.0'
+  next_action: 'Kjør en oppgave med ekte modellkall og rett det som eventuelt feiler, i v2.0.1'
 last_session: null
 security_findings:
   - what: allowedPaths håndheves ikke strukturelt mot implementerers diff (kjent gap)
@@ -340,7 +341,7 @@ security_findings:
     status: accepted
     ref: 'SECURITY.md: Known limitations'
     since: '2026-12-20'
-updated_at: '2026-12-27T10:20:00Z'
+updated_at: '2026-12-27T22:00:00Z'
 sources:
   - README.md
   - RUNBOOK.md
