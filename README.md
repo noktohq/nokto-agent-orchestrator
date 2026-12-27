@@ -393,9 +393,17 @@ Run the complete validation chain:
 pnpm run lint && pnpm run format:check && pnpm run typecheck && pnpm run test && pnpm run build
 ```
 
-The suite has 540 tests in 44 files: 513 pass and 27 are skipped because they need real provider binaries, Docker, a real gitleaks binary or paid calls.
+The suite has 623 tests in 48 files: 596 pass and 27 are skipped because they need real provider binaries, Docker, a real gitleaks binary or paid calls.
 
 The worktree-isolation and verification tests use real Git repositories in temporary directories, not mocks.
+
+The CLI (`tests/cli.test.ts`) and the MCP server (`tests/mcp.test.ts`) are tested end to end without network or keys: every command and tool runs the real pipeline against a Git repository with a local bare remote, fake `claude` and `codex` binaries (`tests/fixtures/fake-agent.mjs`) and a local fake GitHub API. The MCP tests use the SDK client, in-process and over stdio. `tests/auditProbes.test.ts` replays the probes from the technical audit with their original inputs.
+
+Line coverage in `src/` must be at least 85 % (`vitest.config.ts`). CI runs the suite with coverage and fails below it:
+
+```bash
+pnpm run test:coverage
+```
 
 Provider adapters are tested with mocked process execution, and the Gemini adapter with a mocked SDK. The standard test suite therefore performs no paid API calls and requires no API keys. The gitleaks layer is tested with a fake binary; with `NOKTO_GITLEAKS_TEST_BIN` set to a real gitleaks, the same tests also run against it (the CI job `security` downloads 8.28.0 and checks its SHA-256).
 
@@ -429,7 +437,8 @@ Directly observed by running the commands below against this repository:
 | `pnpm run lint`                                                         | Clean (ESLint)                                            |
 | `pnpm run format:check`                                                 | Clean (Prettier)                                          |
 | `pnpm run typecheck`                                                    | Clean (`tsc --noEmit`)                                    |
-| `pnpm run test`                                                         | 513 passed, 27 skipped (44 test files)                    |
+| `pnpm run test`                                                         | 596 passed, 27 skipped (48 test files)                    |
+| `pnpm run test:coverage`                                                | 90.86 % line coverage in `src/` (requirement: 85 %)       |
 | CLI contract test (claude 2.1.352, codex 0.179.0)                       | 11 passed                                                 |
 | Sandbox tests with Docker 29.9.3                                        | 38 passed (6 files, 11 against real Docker)               |
 | gitleaks tests against gitleaks 8.28.0                                  | 21 passed                                                 |
@@ -438,12 +447,19 @@ Directly observed by running the commands below against this repository:
 | `pnpm audit --prod --audit-level=high`                                  | No known vulnerabilities (see [SECURITY.md](SECURITY.md)) |
 
 CI (`.github/workflows/ci.yml`) runs four jobs on every push to `main` and
-every pull request: `validate` (lint, format check, typecheck, test, build),
+every pull request: `validate` (lint, format check, typecheck, test with the
+coverage requirement, build),
 `cli-contract` (installs the pinned `claude` and `codex` versions and runs the
 CLI contract test), `sandbox` (builds `sandbox/Dockerfile`, starts both CLIs
 under the container limits and runs the sandbox acceptance tests) and
 `security` (`pnpm audit --prod --audit-level=high`, the gitleaks tests against
 a pinned gitleaks release, then `gitleaks` secret scanning over the diff).
+
+`.github/workflows/e2e-smoke.yml` runs every Monday and on demand: a one-file
+task from contract to pull request in a test repository, with the real CLIs in
+the sandbox, checked through the GitHub API and cleaned up afterwards. It makes
+paid model calls and runs only once a test repository and its secrets are set
+up (see [RUNBOOK.md](RUNBOOK.md#e2e-smoke-test)). It has not run yet.
 
 ## Reproducible testing
 

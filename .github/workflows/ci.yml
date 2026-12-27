@@ -40,8 +40,9 @@ jobs:
       - name: Typecheck
         run: pnpm run typecheck
 
-      - name: Test
-        run: pnpm exec vitest run --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/vitest-main.json"
+      # P1-5: fails below 85 % line coverage in src/ (vitest.config.ts).
+      - name: Test with coverage
+        run: pnpm exec vitest run --coverage --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/vitest-main.json"
         env:
           # Real, paid claude/codex CLI calls are NEVER run in CI.
           RUN_LIVE_PROVIDER_TESTS: '0'
