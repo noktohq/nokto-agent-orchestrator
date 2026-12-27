@@ -5,10 +5,12 @@ project: nokto-agent-orchestrator — agentisk kodeleveranse via PR
 repo: noktohq/nokto-agent-orchestrator
 state: active
 phase: v1 i bruk; P0 og P1-1 til P1-7 flettet til main etter revisjon desember 2026
-now: 'PR #22 (P1-5) flettet som ba41565 og PR #23 (testtall på nettsiden) som 0a9122f; CI og Pages-deploy
-  grønne på main, og den publiserte siden og OG-bildet viser 623 tester, 596 bestått og 90,86 % linjedekning.
+now: 'v2.0.0 klargjort i PR (versjon, CHANGELOG.md, utgivelsesrutine i RUNBOOK) og fire advisories lukket;
+  pnpm audit uten funn. Ikke tagget. v1.0.0 er siste utgivelse, og nettsiden peker fortsatt dit.
   Røyktesten har ikke kjørt: eier må sette opp testrepo og hemmeligheter'
 next:
+  - 'Utgi v2.0.0 etter RUNBOOK: Utgivelse. Røyktesten skal være grønn på main før tagging, og
+    docs/index.html oppdateres etter at taggen finnes'
   - 'Verifiser med ekte modellkall: strukturert output med skjemaene (Codex --output-schema i OpenAI strict,
     blant annet minItems; Gemini responseJsonSchema med type-lister og additionalProperties), Codex sin egen
     Linux-sandbox inne i containeren, og om Codex trenger chatgpt.com med API-nøkkel'
@@ -20,8 +22,6 @@ next:
     OTLP eller en kopi av head som operatøren lagrer'
   - 'P1-5 rest: sett opp testrepo, token, miljøet e2e-smoke og E2E_REPO (RUNBOOK: E2E-røyktest), kjør
     røyktesten for hånd og bekreft at den er grønn hver uke'
-  - Følg opp moderat advisory GHSA-g3hv-75wg-m249 i minimatch 10 (dev, via @typescript-eslint) når upstream
-    tillater minimatch 11
 waiting:
   - 'Eier aktiverer ruleset på main (Settings → Rules: PR med minst 1 godkjenning, Block force pushes).
     Preflight stopper run/resume mot main til dette er gjort; verifiser med doctor --base-branch main.
@@ -31,6 +31,11 @@ waiting:
 blockers: []
 decisions_needed: []
 done:
+  - what: 'Avhengigheter: @typescript-eslint 8.77.0, minimatch 11.0.19, semver 7.8.6 og hono 4.13.28
+      (overstyring ^4.13.26, siden MCP-SDK-en krever hono 4.x); fire advisories lukket'
+    at: '2026-12-27'
+    evidence: 'Commit 4b9c280; pnpm audit uten funn, også for dev-avhengigheter; vitest 48 filer, 596 bestått,
+      27 hoppet over'
   - what: 'Nettside etter P1-5: docs/social-preview.png med 623 tester, 596 bestått, 27 hoppet over og
       LINJEDEKNING 90,86 % i stedet for COMMIT; docs/index.html med nye tall i og:description, og:image:alt
       og twitter:image:alt, ?v=20261227-2 på bilde-URL-ene, statuslinjen (var 195 fra v1.0.0) og
@@ -207,49 +212,27 @@ environment:
 production_status: unknown
 production_note: deploy/cloudrun finnes; om Cloud Run-tjenesten kjører nå er ukjent.
 branch: main
-last_verified_commit: 0a9122f
+last_verified_commit: beb83b0
 last_checkpoint:
   at: '2026-12-27'
-  branch: nokto/intelligent-shannon-gwszpl
-  commit: 0a9122f
+  branch: nokto/gracious-maxwell-5q9uma
+  commit: ed6e01f
   dirty: false
   done:
-    - 'CLI og MCP testbare i samme prosess: src/cliProgram.ts (runCli) og src/mcp/tools.ts (createMcpServer);
-      src/cli.ts og src/mcp/server.ts er tynne inngangspunkt; ugyldig kontraktfil gir "Feil: ..." uten
-      stakkspor (ContractParseError)'
-    - 'tests/cli.test.ts (28) og tests/mcp.test.ts (13): hele pipelinen mot git-repo med lokal bare-remote,
-      falske claude- og codex-binærer (tests/fixtures/fake-agent.mjs) og falsk GitHub-API; MCP via
-      SDK-klienten i samme prosess og over stdio'
-    - 'tests/auditProbes.test.ts (32): de statiske probene fra revisjonen med opprinnelige inndata;
-      pipelineprobene A1–A6 lå allerede i pipeline.test.ts og resume.test.ts'
-    - 'scripts/e2eSmoke.ts og .github/workflows/e2e-smoke.yml (mandag 06:17 UTC og manuelt): én fil fra
-      kontrakt til PR i testrepo, ekte CLI-er i sandboxen, gitleaks påkrevd, kontroll av PR via GitHub-API,
-      deretter lukking og sletting av grenen; e2e/test-repo/scripts/e2e-check.mjs er testkommandoen'
-    - 'Dekningskrav 85 % linjer i src/ (vitest.config.ts, @vitest/coverage-v8 4.1.12), håndhevet i
-      CI-jobben validate; pnpm run test:coverage'
-    - 'README, README.no, RUNBOOK og RUNBOOK.no oppdatert (tester, dekning, oppsett av røyktesten)'
-    - 'Nettsiden (2257d63): docs/social-preview.png med 623 tester, 596 bestått, 27 hoppet over og
-      LINJEDEKNING 90,86 % i stedet for COMMIT; docs/index.html: og:description, og:image:alt,
-      twitter:image:alt, ?v=20261227-2, statuslinjen (var 195 fra v1.0.0) og Testing-avsnittet om main'
+    - 'Avhengigheter (4b9c280): fire advisories lukket, SECURITY.md oppdatert'
+    - 'v2.0.0 klargjort (ed6e01f): versjon i package.json, src/cliProgram.ts og src/mcp/tools.ts, der CLI- og
+      MCP-testene sammenligner med package.json; CHANGELOG.md med brytende endringer og oppgraderingssteg;
+      utgivelsesrutine i RUNBOOK og RUNBOOK.no'
   verified:
-    - 'Lokalt på d763f86: lint, format:check, typecheck, test med dekning (596 bestått, 27 hoppet over,
-      48 filer), test:counts main, build og gitleaks 8.28.0 (staged og dir) rene'
-    - 'Linjedekning i src/: 90,86 % (2458/2705), fra 81,55 % (2198/2695); statements 88,54 %, branches
-      80,95 %, functions 89,43 %'
-    - 'Dekningskravet stopper kjøringen: med krav 95 % gir vitest exit 1'
-    - 'CI for PR #22 (8eed3bf): alle fire jobbene grønne; flettet som ba41565, der CI og pages build and
-      deployment er grønne'
-    - 'Nettsiden lokalt i Chromium, 1280 og 390 px bredde: ingen horisontal overflyt, ingen sidefeil;
-      OG-bildet 1280×640 med lastede fonter og uten overlapp; ingen 513, 540, 195 eller 07d0852 igjen'
-    - 'PR #23 flettet som 0a9122f: CI og pages build and deployment grønne; publisert side og bilde hentet
-      med LinkedInBot-agent, bildet har samme SHA-256 som på main (1d84feb5…), siden har de nye tallene'
-    - 'Røykskriptet mot falske agenter og falsk GitHub: PR med nøyaktig én fil, lukking og sletting av
-      grenen, stopp ved feil innhold, fil utenfor scope, ubeskyttet basegren, manglende sjekkskript og
-      budsjett brukt opp (tests/scripts/e2eSmoke.test.ts, 10/10)'
+    - 'Lokalt: lint, format:check, typecheck, build, test med dekning (596 bestått, 27 hoppet over, 48 filer),
+      test:counts main og pnpm audit rene; nokto-agent --version gir 2.0.0'
+    - 'Linjedekning i src/: 90,86 % (2458/2705)'
+    - 'Påstandene i CHANGELOG.md om 1.0.0 er kontrollert mot kildekoden på taggen v1.0.0 og PR #13 til #19'
   not_verified:
+    - 'Kontrakt-, sandbox- og gitleaks-testene lokalt i denne økten (ingen Docker-daemon eller gitleaks);
+      CI kjører dem'
     - 'E2E-røyktesten med ekte CLI-er og modellkall: ikke kjørt (testrepo, token og nøkler finnes ikke)'
     - 'Workflowen e2e-smoke.yml på GitHub (hoppes over til E2E_REPO er satt)'
-    - 'Dekning målt på Node 22 lokalt; CI kjører Node 20'
     - 'Lenkekortet i LinkedIn, Facebook og X etter ny henting (Post Inspector og Sharing Debugger krever
       innlogging)'
     - 'Social preview i repoinnstillingene (settes bare i GitHubs nettgrensesnitt)'
@@ -261,11 +244,12 @@ last_checkpoint:
     - 'OTLP mot en kommersiell mottaker med autentisering (bare lokal collector uten headere er prøvd)'
     - Rootless Docker og Docker Desktop
   remaining:
+    - 'v2.0.0: grønn røyktest, dato i CHANGELOG.md, tag, GitHub-utgivelse og docs/index.html'
     - 'P1-5: første ekte kjøring av røyktesten og ukentlig grønn'
     - 'Pris for Codex og Gemini; kostnaden for et avbrutt kall registreres ikke'
     - 'Fristen gjelder per kjøring, ikke hele oppgaven på tvers av resume'
   blockers: []
-  next_action: 'Eier setter opp testrepo, token, miljøet e2e-smoke og E2E_REPO (RUNBOOK: E2E-røyktest); deretter første kjøring av røyktesten for hånd'
+  next_action: 'Eier setter opp testrepo, token, miljøet e2e-smoke og E2E_REPO (RUNBOOK: E2E-røyktest); deretter første kjøring av røyktesten for hånd, og så utgivelse av v2.0.0'
 last_session: null
 security_findings:
   - what: allowedPaths håndheves ikke strukturelt mot implementerers diff (kjent gap)
@@ -277,8 +261,8 @@ security_findings:
     ref: 'SECURITY.md: Push guard'
     since: '2026-11-13'
   - what: 1 moderat advisory i minimatch 10 (dev, via @typescript-eslint); ingen patch i 10.x
-    status: accepted
-    ref: 'SECURITY.md: Known limitations'
+    status: mitigated
+    ref: 'Commit 4b9c280: minimatch 11.0.19 via @typescript-eslint 8.77.0'
     since: '2026-11-13'
   - what: Oppgave-id med ../ kunne lese og skrive utenfor stateDir; dry-run overskrev lagret status
     status: mitigated
@@ -346,7 +330,7 @@ security_findings:
     status: accepted
     ref: 'SECURITY.md: Known limitations'
     since: '2026-12-20'
-updated_at: '2026-12-27T05:20:00Z'
+updated_at: '2026-12-27T06:01:00Z'
 sources:
   - README.md
   - RUNBOOK.md
