@@ -243,6 +243,8 @@ pnpm exec tsx --env-file=.env src/cli.ts doctor
 npm install github:noktohq/nokto-agent-orchestrator
 ```
 
+Dette krever npm 11 (`npm install -g npm@11`). npm 10, som følger med Node.js 20 og 22, stopper med `Cannot read properties of null (reading 'edgesOut')`.
+
 `prepare`-scriptet bygger pakken automatisk ved installasjon direkte fra Git.
 
 ### Installasjon fra GitHub med pnpm

@@ -2,7 +2,7 @@
 
 Version numbers follow [Semantic Versioning](https://semver.org/).
 
-## 2.0.0 – unreleased
+## 2.0.0 – 2026-12-27
 
 This version contains the P0 and P1 work after the December 2026 audit. What remains open is listed under [Known limitations](SECURITY.md#known-limitations).
 
@@ -57,9 +57,13 @@ Upgrade from 1.0.0. That version places `-a never` after `codex exec`, and codex
 4. Go through your task contracts: `timeoutMinutes` covers the whole run, and protected files must be listed in `allowProtectedPaths`. Contracts from 1.0.0 load unchanged; the new fields have default values.
 5. Check the setup: `nokto-agent doctor --base-branch main`.
 
+### Known issues
+
+- `npm install github:…` needs npm 11. npm 10, which comes with Node.js 20 and 22, stops with `Cannot read properties of null (reading 'edgesOut')`, also for 1.0.0. pnpm is not affected.
+
 ### Not verified
 
-- An end-to-end run with real model calls. The weekly smoke test is in place but has not run.
+- An end-to-end run with real model calls. This version is released without it: the weekly smoke test is in place but has not run. The tests use fake agents and a fake GitHub; the contract tests run the real Claude and Codex CLIs without model calls.
 - Whether OpenAI and Gemini accept every keyword in the JSON schemas.
 - Codex's own Linux sandbox inside the container, DNS from the container, rootless Docker and Docker Desktop.
 
