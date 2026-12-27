@@ -8,6 +8,10 @@ import type { AuditEvent, AuditSink } from '../audit.js';
  *   og `prevHash` som attributter, så kjeden kan kontrolleres mot en kopi utenfor maskinen.
  * - Hver kjøring blir én trace: en rotspan for oppgaven og en span per `provider_call`
  *   (`/v1/traces`). Loggpostene peker på rotspanen.
+ * - Forbigående feil (nettfeil, 429, 502, 503, 504) prøves på nytt med økende ventetid og
+ *   `Retry-After`. Alle forsøk for en batch deler `OTEL_EXPORTER_OTLP_TIMEOUT`: så lenge kan
+ *   en mottaker som er nede, høyst holde igjen batchen. Et nytt forsøk kan gi duplikater hos
+ *   mottakeren; `nokto.audit.seq` og `nokto.audit.hash` skiller dem ut.
  * - Feil ved sending stopper aldri oppgaven. Antallet som ikke kom fram, skrives som
  *   `telemetry_export_failed` i auditfilen.
  *
@@ -22,6 +26,7 @@ export interface OtlpSettings {
   /** Fra OTEL_EXPORTER_OTLP_HEADERS. Verdiene logges aldri. */
   headers: Record<string, string>;
   serviceName: string;
+  /** Tid per batch, med nye forsøk. */
   timeoutMs: number;
 }
 
@@ -35,6 +40,11 @@ export class OtlpConfigError extends Error {
 const SCOPE = { name: 'nokto-agent-orchestrator.audit', version: '1' };
 const BATCH_DELAY_MS = 1000;
 const MAX_BATCH = 200;
+
+/** Statusene OTLP/HTTP-spesifikasjonen sier kan prøves på nytt. */
+const RETRYABLE_STATUS = new Set([429, 502, 503, 504]);
+const MAX_RETRIES = 5;
+const RETRY_BASE_MS = 500;
 
 function envValue(env: NodeJS.ProcessEnv, name: string): string | undefined {
   const v = env[name]?.trim();
@@ -170,11 +180,42 @@ interface SpanRecord {
   status: { code: number; message?: string };
 }
 
-interface PostFn {
-  (url: string, body: string, headers: Record<string, string>, timeoutMs: number): Promise<void>;
+/** Mottakeren svarte med en feilstatus. */
+class OtlpHttpError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly retryAfterMs: number | null
+  ) {
+    super(message);
+    this.name = 'OtlpHttpError';
+  }
 }
 
-const defaultPost: PostFn = async (url, body, headers, timeoutMs) => {
+/** `Retry-After` som sekunder eller HTTP-dato. null når den mangler eller ikke kan tolkes. */
+export function parseRetryAfter(raw: string | null, nowMs: number = Date.now()): number | null {
+  const value = raw?.trim() ?? '';
+  if (value === '') return null;
+  if (/^\d+$/.test(value)) return Number(value) * 1000;
+  const at = Date.parse(value);
+  return Number.isNaN(at) ? null : Math.max(0, at - nowMs);
+}
+
+/** Ventetid før neste forsøk, eller null når feilen ikke skal prøves på nytt. */
+function retryDelayMs(err: unknown, retry: number, baseMs: number): number | null {
+  if (err instanceof OtlpHttpError && !RETRYABLE_STATUS.has(err.status)) return null;
+  // Tilfeldig 50–100 %, så flere kjøringer ikke prøver i takt.
+  const backoff = baseMs * 2 ** retry * (0.5 + Math.random() / 2);
+  const retryAfter = err instanceof OtlpHttpError ? (err.retryAfterMs ?? 0) : 0;
+  return Math.max(backoff, retryAfter);
+}
+
+async function post(
+  url: string,
+  body: string,
+  headers: Record<string, string>,
+  timeoutMs: number
+): Promise<void> {
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...headers },
@@ -183,9 +224,13 @@ const defaultPost: PostFn = async (url, body, headers, timeoutMs) => {
   });
   if (!res.ok) {
     const text = await res.text().catch(() => '');
-    throw new Error(`OTLP ${res.status} fra ${new URL(url).host}: ${text.slice(0, 200)}`);
+    throw new OtlpHttpError(
+      `OTLP ${res.status} fra ${new URL(url).host}: ${text.slice(0, 200)}`,
+      res.status,
+      parseRetryAfter(res.headers.get('retry-after'))
+    );
   }
-};
+}
 
 /** Eksporterer én kjørings hendelser. Én instans per AuditLog. */
 export class OtlpAuditSink implements AuditSink {
@@ -207,7 +252,7 @@ export class OtlpAuditSink implements AuditSink {
   constructor(
     private readonly settings: OtlpSettings,
     private readonly taskId: string,
-    private readonly post: PostFn = defaultPost
+    private readonly opts: { retryBaseMs?: number } = {}
   ) {}
 
   emit(event: AuditEvent): void {
@@ -250,9 +295,11 @@ export class OtlpAuditSink implements AuditSink {
           ['nokto.model', event.model],
           ['nokto.cli_version', event.cliVersion],
           ['nokto.cost_usd', event.costUsd],
+          ['nokto.cost_estimated', event.costEstimated],
           ['nokto.input_tokens', event.inputTokens],
           ['nokto.output_tokens', event.outputTokens],
           ['nokto.timed_out', event.timedOut],
+          ['nokto.aborted', event.aborted],
           ['nokto.audit.seq', event.seq],
           ['nokto.audit.hash', event.hash],
         ]),
@@ -314,12 +361,21 @@ export class OtlpAuditSink implements AuditSink {
     timeoutMs: number,
     count: number
   ): Promise<void> {
-    try {
-      await this.post(url, body, headers, timeoutMs);
-      this.sent += count;
-    } catch (err) {
-      this.failed += count;
-      this.lastError = err instanceof Error ? err.message : String(err);
+    const deadline = Date.now() + timeoutMs;
+    for (let retry = 0; ; retry++) {
+      try {
+        await post(url, body, headers, Math.max(1, deadline - Date.now()));
+        this.sent += count;
+        return;
+      } catch (err) {
+        const delay = retryDelayMs(err, retry, this.opts.retryBaseMs ?? RETRY_BASE_MS);
+        if (delay === null || retry >= MAX_RETRIES || Date.now() + delay >= deadline) {
+          this.failed += count;
+          this.lastError = err instanceof Error ? err.message : String(err);
+          return;
+        }
+        await new Promise((r) => setTimeout(r, delay));
+      }
     }
   }
 

@@ -234,6 +234,7 @@ export function createMcpServer(): McpServer {
             failure: s.failure ?? null,
             resumable: s.phase === 'failed' ? isResumable(s) : null,
             usage: s.usage ?? null,
+            activeMs: s.activeMs ?? null,
           }))
         );
       } catch (err) {

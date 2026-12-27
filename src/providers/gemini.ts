@@ -1,5 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import { tail } from './exec.js';
+import { priceTokens } from './pricing.js';
 import {
   emptyResponse,
   type ModelProvider,
@@ -21,8 +22,10 @@ import type { OrchestratorConfig } from '../config.js';
  * Nøkkelen leses fra GEMINI_API_KEY (config.ts), sendes bare til SDK-en og fjernes fra
  * feilmeldinger. API-et krever et eksplisitt modellnavn: GEMINI_MODEL.
  *
- * Bruk: `usageMetadata.promptTokenCount` og `candidatesTokenCount`. API-et oppgir ikke
- * kostnad, så `costUsd` er null.
+ * Bruk: `usageMetadata`. Input er `promptTokenCount`, som inkluderer `cachedContentTokenCount`.
+ * Output er `candidatesTokenCount` pluss `thoughtsTokenCount`: API-et teller tankene for seg.
+ * API-et oppgir ikke kostnad: `costUsd` beregnes med AGENT_GEMINI_PRICE_USD_PER_MTOK, og er
+ * null uten den.
  */
 
 /** Fjerner API-nøkkelen fra en feilmelding før den returneres. */
@@ -32,6 +35,13 @@ function stripApiKey(text: string, apiKey: string): string {
 
 function countOrNull(n: unknown): number | null {
   return typeof n === 'number' && Number.isFinite(n) ? n : null;
+}
+
+/** Tankene telles bare når API-et oppgir tokens for svaret eller tankene. */
+function outputTokenCount(candidates: unknown, thoughts: unknown): number | null {
+  const c = countOrNull(candidates);
+  const t = countOrNull(thoughts);
+  return c === null && t === null ? null : (c ?? 0) + (t ?? 0);
 }
 
 export class GeminiProvider implements ModelProvider {
@@ -77,12 +87,19 @@ export class GeminiProvider implements ModelProvider {
       });
       const text = response.text ?? '';
       const usage = response.usageMetadata;
+      const tokens = {
+        inputTokens: countOrNull(usage?.promptTokenCount),
+        cachedInputTokens: countOrNull(usage?.cachedContentTokenCount),
+        outputTokens: outputTokenCount(usage?.candidatesTokenCount, usage?.thoughtsTokenCount),
+      };
+      const costUsd = priceTokens(this.config.geminiPrice, tokens);
       return emptyResponse('gemini', {
         // En tom respons er ikke suksess.
         ok: text.trim() !== '',
         text,
-        inputTokens: countOrNull(usage?.promptTokenCount),
-        outputTokens: countOrNull(usage?.candidatesTokenCount),
+        costUsd,
+        costEstimated: costUsd !== null,
+        ...tokens,
         model: response.modelVersion ?? this.config.geminiModel,
         durationMs: Date.now() - start,
         errorTail: text.trim() === '' ? 'Gemini returnerte tom respons.' : '',

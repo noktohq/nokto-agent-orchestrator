@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { runCommand, tail } from './exec.js';
 import { agentEnv } from '../sandbox/env.js';
+import { priceTokens } from './pricing.js';
 import {
   emptyResponse,
   looksUnavailable,
@@ -31,7 +32,8 @@ import type { OrchestratorConfig } from '../config.js';
  * Bare implementering får `workspace-write`. Alle andre roller kjører `read-only`.
  *
  * `--json` gir JSONL på stdout. `turn.completed` har `usage` (input_tokens,
- * cached_input_tokens, output_tokens). Codex oppgir ikke kostnad, så `costUsd` er null.
+ * cached_input_tokens, output_tokens), der input_tokens inkluderer de cachede. Codex oppgir
+ * ikke kostnad: `costUsd` beregnes med AGENT_CODEX_PRICE_USD_PER_MTOK, og er null uten den.
  */
 export type CodexSandbox = 'read-only' | 'workspace-write';
 
@@ -61,6 +63,7 @@ export function buildCodexArgv(
 
 export interface CodexUsage {
   inputTokens: number | null;
+  cachedInputTokens: number | null;
   outputTokens: number | null;
   errors: string[];
 }
@@ -68,6 +71,7 @@ export interface CodexUsage {
 /** Summerer `usage` fra alle `turn.completed` i JSONL-strømmen og samler feilmeldinger. */
 export function parseCodexEvents(stdout: string): CodexUsage {
   let input: number | null = null;
+  let cached: number | null = null;
   let output: number | null = null;
   const errors: string[] = [];
   for (const line of stdout.split('\n')) {
@@ -83,6 +87,7 @@ export function parseCodexEvents(stdout: string): CodexUsage {
       const usage = (event.usage ?? {}) as Record<string, unknown>;
       const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
       input = (input ?? 0) + num(usage.input_tokens);
+      cached = (cached ?? 0) + num(usage.cached_input_tokens);
       output = (output ?? 0) + num(usage.output_tokens);
     } else if (event.type === 'turn.failed' || event.type === 'error') {
       const err = event.error as Record<string, unknown> | undefined;
@@ -90,7 +95,7 @@ export function parseCodexEvents(stdout: string): CodexUsage {
       if (typeof msg === 'string') errors.push(msg);
     }
   }
-  return { inputTokens: input, outputTokens: output, errors };
+  return { inputTokens: input, cachedInputTokens: cached, outputTokens: output, errors };
 }
 
 export class CodexProvider implements ModelProvider {
@@ -152,12 +157,16 @@ export class CodexProvider implements ModelProvider {
       }
       const events = parseCodexEvents(res.stdout);
       const aborted = res.aborted === true;
+      const costUsd = priceTokens(this.config.codexPrice, events);
 
       return emptyResponse('codex', {
         ok: res.ok,
         unavailable: !aborted && !res.timedOut && looksUnavailable(res.exitCode, res.stderr),
         text: finalMessage,
+        costUsd,
+        costEstimated: costUsd !== null,
         inputTokens: events.inputTokens,
+        cachedInputTokens: events.cachedInputTokens,
         outputTokens: events.outputTokens,
         model: this.config.codexModel ?? null,
         durationMs: res.durationMs,

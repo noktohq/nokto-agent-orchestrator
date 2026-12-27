@@ -29,6 +29,7 @@ function taskRun(opts: Partial<ConstructorParameters<typeof TaskRun>[0]> = {}) {
     usage: emptyUsage(),
     isCancelled: () => false,
     cancelPollMs: 10,
+    stopGraceMs: 50,
     ...opts,
   });
   runs.push(run);
@@ -59,6 +60,29 @@ describe('TaskRun', () => {
     expect(() => run.checkStopped()).toThrow(DeadlineExceededError);
   });
 
+  it('P1-2: samlet kjøretid gjelder på tvers av kjøringer og er endelig', () => {
+    const now = 1_000_000;
+    const left = (priorActiveMs: number) =>
+      taskRun({ timeoutMinutes: 10, maxTotalMinutes: 15, priorActiveMs, now: () => now });
+
+    const first = left(0);
+    expect(first.remainingMs()).toBe(10 * 60_000);
+    const second = left(10 * 60_000);
+    expect(second.remainingMs()).toBe(5 * 60_000);
+    const spent = left(15 * 60_000);
+    expect(spent.remainingMs()).toBe(0);
+    expect(() => spent.checkStopped()).toThrow(BudgetExceededError);
+    expect(() => spent.checkStopped()).toThrow(/15 min/);
+  });
+
+  it('P1-2: når samlet kjøretid er kortere enn fristen, stopper den kallet som kjører', async () => {
+    const run = taskRun({ timeoutMinutes: 10, maxTotalMinutes: 1, priorActiveMs: 59_970 });
+    await expect(run.guard(new Promise(() => undefined))).rejects.toBeInstanceOf(
+      BudgetExceededError
+    );
+    expect(run.activeMs()).toBeGreaterThanOrEqual(60_000);
+  });
+
   it('budsjettet stopper check(), men ikke checkStopped()', () => {
     const usage = { ...emptyUsage(), costUsd: 1 };
     const run = taskRun({ maxCostUsd: 1, usage });
@@ -80,6 +104,85 @@ describe('TaskRun', () => {
       outputTokens: 2,
     });
     expect(onUsage).toHaveBeenCalledTimes(2);
+  });
+
+  it('P1-2: beregnet kostnad for et stoppet kall regnes med, men er ikke hele kostnaden', () => {
+    const run = taskRun();
+    const estimated = { costUsd: 0.5, costEstimated: true };
+    run.recordUsage(emptyResponse('codex', { ...estimated, ok: true }));
+    expect(run.usage).toMatchObject({ costUsd: 0.5, calls: 1, unpricedCalls: 0 });
+    run.recordUsage(emptyResponse('codex', { ...estimated, timedOut: true }));
+    expect(run.usage).toMatchObject({ costUsd: 1, calls: 2, unpricedCalls: 1 });
+    // Claude oppgir selv kostnaden: den er fullstendig også når kallet ble stoppet.
+    run.recordUsage(emptyResponse('claude', { costUsd: 0.25, aborted: true }));
+    expect(run.usage).toMatchObject({ costUsd: 1.25, calls: 3, unpricedCalls: 1 });
+  });
+});
+
+describe('stoppede kall (P1-2)', () => {
+  const req = { role: 'plan' as const, prompt: 'p', cwd: '/repo' };
+
+  it('et kall som ikke svarer etter kansellering, telles og auditeres med ukjent kostnad', async () => {
+    let cancelled = false;
+    runMock.mockImplementation(() => {
+      cancelled = true;
+      return new Promise(() => undefined);
+    });
+    const onUsage = vi.fn();
+    const agentVersion = vi.fn(async () => '1.0.0');
+    const audit = { record: vi.fn() };
+    const run = taskRun({ isCancelled: () => cancelled, maxCostUsd: 3, onUsage });
+    const runner = { kind: 'docker' as const, agentVersion };
+    await expect(
+      callProvider(
+        {
+          config: fakeConfig(),
+          taskId: 't',
+          run,
+          runner: runner as never,
+          audit: audit as never,
+        },
+        'claude',
+        req
+      )
+    ).rejects.toBeInstanceOf(TaskCancelledError);
+    expect(run.usage).toMatchObject({ costUsd: 0, calls: 1, unpricedCalls: 1 });
+    expect(onUsage).toHaveBeenCalledTimes(1);
+    expect(audit.record).toHaveBeenCalledTimes(1);
+    expect(audit.record).toHaveBeenCalledWith(
+      'provider_call',
+      't',
+      expect.objectContaining({ ok: false, aborted: true, costUsd: null, maxBudgetUsd: 3 })
+    );
+    // Ingen ny probe etter et stopp.
+    expect(agentVersion).not.toHaveBeenCalled();
+  });
+
+  it('bruken kallet rapporterer når det stoppes ved fristen, blir med', async () => {
+    runMock.mockImplementation(
+      (r) =>
+        new Promise((done) => {
+          r.signal?.addEventListener('abort', () =>
+            setTimeout(
+              () => done(emptyResponse('claude', { aborted: true, costUsd: 0.4, inputTokens: 9 })),
+              5
+            )
+          );
+        })
+    );
+    const run = taskRun({ timeoutMinutes: 0.0005, stopGraceMs: 2_000 }); // 30 ms
+    await expect(
+      callProvider({ config: fakeConfig(), taskId: 't', run }, 'claude', req)
+    ).rejects.toBeInstanceOf(DeadlineExceededError);
+    expect(run.usage).toMatchObject({ costUsd: 0.4, calls: 1, unpricedCalls: 0, inputTokens: 9 });
+  });
+
+  it('en feil fra leverandøren før et stopp kastes som før', async () => {
+    runMock.mockRejectedValue(new Error('krasj i adapteren'));
+    const run = taskRun();
+    await expect(
+      callProvider({ config: fakeConfig(), taskId: 't', run }, 'claude', req)
+    ).rejects.toThrow('krasj i adapteren');
   });
 });
 

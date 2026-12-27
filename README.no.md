@@ -38,7 +38,7 @@ Ikke garantert:
 - **At endringen er riktig.** Bestått verifisering beviser bare det oppgavens egne testkommandoer dekker. Gjennomganger er modellvurderinger.
 - **At alle hemmeligheter blir funnet.** Begge skannelagene kjenner bare sine regler. En hemmelighet i et ukjent format, eller delt over linjer eller filer, slipper gjennom.
 - **At ingenting forlater sandboxen via tillatte verter.** Leverandørnøkkelen kan leses av agenten, og leverandørenes API-er står i allowlisten. DNS fra containeren som kanal er ukjent.
-- **En fullstendig kostnadsgrense.** Budsjettet priser bare Claude. Kall til Codex og Gemini telles, men prises ikke, og et kall som stoppes av timeout, frist eller kansellering, registrerer ingen kostnad. Fristen gjelder ikke på tvers av `resume`.
+- **En fullstendig kostnadsgrense.** Kall til Codex og Gemini regnes med i budsjettet bare når du setter prisen deres, og da som et anslag. Et kall som stoppes av timeout, frist eller kansellering, telles, men kostnaden er ukjent hvis leverandøren ikke rakk å oppgi den. `unpricedCalls` viser hvor mange kall som mangler fullstendig kostnad.
 - **En auditlogg som ikke kan manipuleres.** Hashkjeden viser en endret, fjernet, innsatt eller flyttet linje. Den som har skrivetilgang til auditkatalogen, kan likevel skrive om hele halen med nye hasher, eller kutte linjer fra slutten. Bare en kopi utenfor maskinen viser det: OTLP-eksporten, eller `head` fra `audit verify` lagret et annet sted.
 - **Isolasjon med `--unsafe-host`.** Agentene kjører da som orkestratorens OS-bruker, med dens filer og nettverk.
 - **Atferd mot ekte modeller.** Testsuiten kjører mot mocker, stubber og de ekte CLI-ene uten legitimasjon. En ende-til-ende-kjøring med ekte modellkall er ikke verifisert.
@@ -80,7 +80,7 @@ Se [SECURITY.md](SECURITY.md#known-limitations) for hele listen.
 
 Tilstanden lagres atomisk etter hvert steg og valideres mot et skjema når den lastes. `resume` fortsetter fra lagret steg. En godkjent plan gjenbrukes. Et forsøk med commit fra orkestratoren fortsetter etter siste fullførte steg (`committed`, `reviewed`, `verified`), i sitt eksisterende worktree eller i et nytt worktree festet til grenen. Worktree og gren må fortsatt stå på den commiten; ellers stopper oppgaven. Scope-vakten og hemmelighetsskanningen kjøres alltid på nytt. Et forsøk uten commit ryddes (worktree og gren) og teller ikke mot `maxRetries`. En feilet oppgave kan gjenopptas når feiltypen kan gjenopptas (se [Feiltyper](#feiltyper)).
 
-`constraints.timeoutMinutes` er fristen for hver kjøring, fra start eller resume til pull request, og `constraints.maxCostUsd` er budsjettet for oppgavens rapporterte modellkostnad. `cancel`, fristen og budsjettet stopper steget som kjører: agentens prosessgruppe eller containeren stoppes.
+`constraints.timeoutMinutes` er fristen for hver kjøring, fra start eller resume til pull request, `constraints.maxTotalMinutes` begrenser samlet kjøretid på tvers av kjøringer, og `constraints.maxCostUsd` er budsjettet for oppgavens modellkostnad. `cancel`, fristen og budsjettet stopper steget som kjører: agentens prosessgruppe eller containeren stoppes.
 
 Hver oppgave-id har en eksklusiv lås mens den kjører, så CLI og MCP-serveren aldri kjører samme oppgave samtidig. En ny `run` for en id som allerede har lagret status, avvises; bruk `resume`.
 
@@ -103,7 +103,7 @@ En oppgave som stopper, lagrer `failure: { kind, reason, at }`. `status` viser d
 | `provider_error`       | Et leverandørkall feilet eller ga svar med feil form, etter nye forsøk                  | Ja             | Nei                     |
 | `infra`                | Worktree, Git eller annen infrastruktur feilet                                          | Ja             | Nei                     |
 | `deadline_exceeded`    | `timeoutMinutes` passert                                                                | Ja             | Nei                     |
-| `budget_exceeded`      | `maxCostUsd` nådd                                                                       | Nei            | Nei                     |
+| `budget_exceeded`      | `maxCostUsd` eller `maxTotalMinutes` nådd                                               | Nei            | Nei                     |
 | `cancelled`            | `cancel`                                                                                | Nei            | Nei                     |
 | `policy_violation`     | Scope-vakt, hemmelighetsport, Git-integritet, flyttet gren, ingen uavhengig gjennomgang | Nei            | Nei                     |
 | `plan_rejected`        | Planvalideringen avviste planen                                                         | Nei            | Nei                     |
@@ -207,10 +207,10 @@ Sandbox- og pipeline-innstillinger:
 | `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` / `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | Full URL for ett signal, brukt som den er. Et signal uten endepunkt eksporteres ikke                                 |
 | `OTEL_EXPORTER_OTLP_HEADERS`                                              | `nøkkel=verdi,...`, URL-kodet, for eksempel mottakerens API-nøkkel-header. Brukernavn eller passord i URL-en avvises |
 | `OTEL_EXPORTER_OTLP_PROTOCOL`                                             | Bare `http/json`. Enhver annen verdi stopper alle kommandoer                                                         |
-| `OTEL_EXPORTER_OTLP_TIMEOUT`                                              | Millisekunder per forespørsel, standard 10000                                                                        |
+| `OTEL_EXPORTER_OTLP_TIMEOUT`                                              | Millisekunder per batch, med nye forsøk, standard 10000                                                              |
 | `OTEL_SERVICE_NAME`                                                       | `service.name` for eksporten, standard `nokto-agent-orchestrator`                                                    |
 
-Hver auditlinje blir en loggpost med linjen som body og `nokto.audit.seq`, `nokto.audit.hash` og `nokto.audit.prev_hash` som attributter. Hvert `provider_call` blir en span med leverandør, rolle, modell, CLI-versjon, kostnad og tokens, under én trace per `run`, `resume` eller `publish` (rotspan `task <id>`). Trace-ID-en står i hendelsen `telemetry_export`. Eksporten sender de redigerte hendelsene, med filstier, grennavn, årsaker og kostnader, til mottakeren. En mottaker som feiler, stopper ingenting: når kjøringen avsluttes, skrives feilen i auditfilen som `telemetry_export_failed`. `doctor` viser endepunktene uten spørrestreng og navnene på headerne, aldri verdiene.
+Hver auditlinje blir en loggpost med linjen som body og `nokto.audit.seq`, `nokto.audit.hash` og `nokto.audit.prev_hash` som attributter. Hvert `provider_call` blir en span med leverandør, rolle, modell, CLI-versjon, kostnad og tokens, under én trace per `run`, `resume` eller `publish` (rotspan `task <id>`). Trace-ID-en står i hendelsen `telemetry_export`. Eksporten sender de redigerte hendelsene, med filstier, grennavn, årsaker og kostnader, til mottakeren. En mottaker som feiler, stopper ingenting: når kjøringen avsluttes, skrives feilen i auditfilen som `telemetry_export_failed`. En nettfeil eller status 429, 502, 503 eller 504 prøves på nytt med økende ventetid, eller etter `Retry-After`, så lenge `OTEL_EXPORTER_OTLP_TIMEOUT` tillater. Et nytt forsøk kan gi mottakeren samme post to ganger; `nokto.audit.seq` og `nokto.audit.hash` identifiserer den. `doctor` viser endepunktene uten spørrestreng og navnene på headerne, aldri verdiene.
 
 Kontroller hvilke leverandører, binærfiler og sandbox-komponenter som faktisk er tilgjengelige i miljøet:
 
@@ -361,7 +361,8 @@ Se `tasks/example.yaml` for et komplett eksempel.
 | `testRequirements.commands`            | Kommandoer som kjøres gjennom allowlisten under verifisering                                    |
 | `constraints.maxRetries`               | Maksimalt antall korrigeringsforsøk                                                             |
 | `constraints.timeoutMinutes`           | Frist for hver kjøring, fra start eller resume til pull request (standard 30)                   |
-| `constraints.maxCostUsd`               | Budsjett for oppgavens rapporterte modellkostnad; valgfritt                                     |
+| `constraints.maxTotalMinutes`          | Samlet kjøretid for oppgaven på tvers av `run` og `resume` (1–1440); valgfritt                  |
+| `constraints.maxCostUsd`               | Budsjett for oppgavens modellkostnad, oppgitt eller beregnet; valgfritt                         |
 | `constraints.allowedImplementers`      | Implementeringsagenter som kan brukes                                                           |
 | `constraints.reviewers`                | Gjennomgangsleverandører i prioritert rekkefølge (`claude`, `gemini`)                           |
 | `constraints.secondaryReviewers`       | Leverandører for sekundær kontroll i prioritert rekkefølge (`codex`, `gemini`)                  |
@@ -391,7 +392,7 @@ Kjør hele kontrollkjeden samlet:
 pnpm run lint && pnpm run format:check && pnpm run typecheck && pnpm run test && pnpm run build
 ```
 
-Testsuiten har 623 tester i 48 filer: 596 består, og 27 hoppes over fordi de krever ekte leverandør-binærfiler, Docker, en ekte gitleaks-binær eller betalte kall.
+Testsuiten har 657 tester i 49 filer: 630 består, og 27 hoppes over fordi de krever ekte leverandør-binærfiler, Docker, en ekte gitleaks-binær eller betalte kall.
 
 Testene for worktree-isolasjon og verifisering bruker ekte Git-repositorier i midlertidige kataloger, ikke mocks.
 
@@ -435,7 +436,7 @@ Observert direkte ved å kjøre kommandoene mot dette repoet:
 | `pnpm run lint`                                                            | Ren (ESLint)                                             |
 | `pnpm run format:check`                                                    | Ren (Prettier)                                           |
 | `pnpm run typecheck`                                                       | Ren (`tsc --noEmit`)                                     |
-| `pnpm run test`                                                            | 596 bestått, 27 hoppet over (48 testfiler)               |
+| `pnpm run test`                                                            | 630 bestått, 27 hoppet over (49 testfiler)               |
 | `pnpm run test:coverage`                                                   | 90,86 % linjedekning i `src/` (krav: 85 %)               |
 | CLI-kontrakttest (claude 2.1.352, codex 0.179.0)                           | 11 bestått                                               |
 | Sandbox-tester med Docker 29.9.3                                           | 38 bestått (6 filer, 11 mot ekte Docker)                 |
@@ -468,10 +469,16 @@ Følgende innstillinger begrenser ressursbruk:
 
 - `constraints.maxCostUsd` er budsjettet for oppgaven. Før hvert modellkall sjekker orkestratoren rapportert kostnad så langt, og stopper oppgaven som `budget_exceeded` når budsjettet er brukt opp. Hvert Claude-kall får `--max-budget-usd` satt til det minste av `AGENT_CLAUDE_MAX_BUDGET_USD` og det som er igjen av budsjettet.
 - `constraints.timeoutMinutes` er fristen for hver kjøring (start eller resume). Hvert leverandørkall og hver verifiseringskommando får høyst gjenstående tid, og kallet som kjører, stoppes når fristen passeres (`deadline_exceeded`, kan gjenopptas).
+- `constraints.maxTotalMinutes` (valgfritt) er samlet kjøretid for oppgaven på tvers av `run` og `resume`. Tiden mellom kjøringene teller ikke. Når den er brukt opp, stoppes steget som kjører, og oppgaven er endelig (`budget_exceeded`). Er endringen allerede verifisert, avsluttes oppgaven som `completed`, og `publish` åpner pull requesten.
 - `constraints.maxRetries` begrenser antall implementeringsforsøk, og `AGENT_STEP_RETRIES` antall nye forsøk på hvert modellsteg.
 - `AGENT_CLAUDE_TIMEOUT_SEC` (standard 900), `AGENT_CODEX_TIMEOUT_SEC` (standard 1800) og `AGENT_GEMINI_TIMEOUT_SEC` (standard 600) begrenser hvert leverandørkall.
 
-Bruken lagres i oppgavestatus (`usage`: kostnad, kall, kall uten pris, input- og output-tokens) og i auditloggen (`provider_call`). Bare Claude rapporterer kostnad (`total_cost_usd`). Codex og Gemini rapporterer tokens, men ikke pris, så kallene deres telles i `unpricedCalls` og dekkes ikke av `maxCostUsd`. Et kall som stoppes av timeout, frist eller kansellering, rapporterer ingenting, så kostnaden registreres ikke.
+Bruken lagres i oppgavestatus (`usage`: kostnad, kall, kall uten fullstendig pris, input- og output-tokens; `activeMs`: kjøretid) og i auditloggen (`provider_call`). Claude oppgir kostnaden selv (`total_cost_usd`). Codex og Gemini oppgir tokens, men ikke kostnad:
+
+- Sett prisen for modellen du bruker, i USD per million tokens, så beregnes kostnaden og regnes med i `maxCostUsd`: `AGENT_CODEX_PRICE_USD_PER_MTOK` og `AGENT_GEMINI_PRICE_USD_PER_MTOK`, på formen `input=<USD>,output=<USD>[,cached=<USD>]`. Uten `cached` koster cachede input-tokens det samme som andre. Orkestratoren har ingen innebygde priser. Resultatet er et anslag (`costEstimated: true` i `provider_call`): én flat pris, uten trinn eller rabatter. Ingen av de to kan stoppe et kall ved en kostnadsgrense, så ett kall kan gå over budsjettet; det neste startes ikke.
+- Uten pris telles kallene i `unpricedCalls` og dekkes ikke av `maxCostUsd`.
+
+Et kall som stoppes av timeout, frist eller kansellering, telles og auditeres (`timedOut` eller `aborted`) med kostnaden det rakk å rapportere. Rapporterte det ingen, telles det i `unpricedCalls`. For Claude viser `maxBudgetUsd` i `provider_call` grensen kallet fikk. Når `unpricedCalls` er over 0, kan oppgaven ha kostet mer enn `costUsd` viser, og budsjettet kan overskrides av de kallene.
 
 ## Drift
 

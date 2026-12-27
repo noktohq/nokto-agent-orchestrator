@@ -10,6 +10,8 @@ const KEYS = [
   'AGENT_ORCH_AUDIT_DIR',
   'AGENT_ORCH_WORKTREE_DIR',
   'GEMINI_MODEL',
+  'AGENT_CODEX_PRICE_USD_PER_MTOK',
+  'AGENT_GEMINI_PRICE_USD_PER_MTOK',
 ] as const;
 
 describe('loadConfig', () => {
@@ -58,6 +60,24 @@ describe('loadConfig', () => {
     process.env.AGENT_ORCH_REPO_ROOT = relative(process.cwd(), repo);
     expect(process.env.AGENT_ORCH_REPO_ROOT.startsWith('/')).toBe(false);
     expect(loadConfig().repoRoot).toBe(repo);
+  });
+
+  it('P1-2: prisene er operatørens; uten variabel er prisen ukjent, og en ugyldig stopper', () => {
+    mkdirSync(resolve(dir, '.git'));
+    process.env.AGENT_ORCH_REPO_ROOT = dir;
+    expect(loadConfig().codexPrice).toBeUndefined();
+    expect(loadConfig().geminiPrice).toBeUndefined();
+
+    resetConfigCache();
+    process.env.AGENT_CODEX_PRICE_USD_PER_MTOK = 'input=2,output=8,cached=0.5';
+    process.env.AGENT_GEMINI_PRICE_USD_PER_MTOK = 'input=1,output=4';
+    expect(loadConfig().codexPrice).toEqual({ input: 2, output: 8, cached: 0.5 });
+    expect(loadConfig().geminiPrice).toEqual({ input: 1, output: 4, cached: 1 });
+
+    resetConfigCache();
+    process.env.AGENT_CODEX_PRICE_USD_PER_MTOK = 'input=2';
+    expect(() => loadConfig()).toThrow(ConfigError);
+    expect(() => loadConfig()).toThrow(/AGENT_CODEX_PRICE_USD_PER_MTOK/);
   });
 
   it('T10: Gemini-standarden er gemini-3.6-flash og kan overstyres', () => {

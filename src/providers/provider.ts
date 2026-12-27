@@ -56,9 +56,14 @@ export interface ProviderResponse {
   text: string;
   /** Strukturert svar fra leverandøren (Claude `structured_output`), ellers undefined. */
   structured: unknown;
-  /** USD for kallet, eller null når leverandøren ikke oppgir kostnad. */
+  /** USD for kallet: oppgitt av leverandøren, eller beregnet (`costEstimated`). null: ukjent. */
   costUsd: number | null;
+  /** `costUsd` er tokens ganger operatørens pris (pricing.ts), ikke oppgitt av leverandøren. */
+  costEstimated: boolean;
+  /** Alle input-tokens, også de som er lest fra cache. */
   inputTokens: number | null;
+  /** Den delen av `inputTokens` som er lest fra cache, når leverandøren oppgir den. */
+  cachedInputTokens: number | null;
   outputTokens: number | null;
   /** Modellen som faktisk svarte, når leverandøren oppgir den. */
   model: string | null;
@@ -115,7 +120,9 @@ export function emptyResponse(
     text: '',
     structured: undefined,
     costUsd: null,
+    costEstimated: false,
     inputTokens: null,
+    cachedInputTokens: null,
     outputTokens: null,
     model: null,
     durationMs: 0,

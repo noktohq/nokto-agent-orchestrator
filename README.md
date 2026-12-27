@@ -38,7 +38,7 @@ Not guaranteed:
 - **That the change is correct.** Passing verification proves only what the task's own test commands cover. Reviews are model judgements.
 - **That every secret is found.** Both scan layers know only their rules. A secret in an unknown format, or split across lines or files, passes.
 - **That nothing leaves through allowed hosts.** The provider key is readable by the agent, and the provider APIs are on the allowlist. DNS from the container as a channel is ukjent.
-- **A complete cost limit.** The budget prices only Claude. Codex and Gemini calls are counted but not priced, and a call stopped by timeout, deadline or cancellation records no cost. The deadline does not span `resume`.
+- **A complete cost limit.** Codex and Gemini calls count against the budget only when you set their price, and then as an estimate. A call stopped by timeout, deadline or cancellation is counted, but its cost is ukjent unless the provider managed to report it. `unpricedCalls` shows how many calls lack a complete cost.
 - **A tamper-proof audit log.** The hash chain shows a changed, removed, inserted or reordered line. Someone with write access to the audit directory can still rewrite the whole tail with new hashes, or cut lines off the end. Only a copy outside the machine shows that: the OTLP export, or the `head` from `audit verify` stored elsewhere.
 - **Isolation with `--unsafe-host`.** The agents then run as the orchestrator's OS user with its files and network.
 - **Behaviour against real models.** The suite runs against mocks, stubs and the real CLIs without credentials. An end-to-end run with real model calls has not been verified.
@@ -80,7 +80,7 @@ See [SECURITY.md](SECURITY.md#known-limitations) for the full list.
 
 State is stored atomically after each step and validated against a schema when it is loaded. `resume` continues from the stored step. An approved plan is reused. An attempt with an orchestrator commit continues after its last completed step (`committed`, `reviewed`, `verified`), in its existing worktree or in a new worktree attached to its branch. The worktree and branch must still point at that commit; otherwise the task stops. The scope guard and the secret scan always run again. An attempt without a commit is cleaned up (worktree and branch) and does not count against `maxRetries`. A failed task can be resumed when its failure kind is resumable (see [Failure kinds](#failure-kinds)).
 
-`constraints.timeoutMinutes` is the deadline for each run, from start or resume to pull request, and `constraints.maxCostUsd` is the budget for the task's reported model cost. `cancel`, the deadline and the budget stop the running step: the agent process group or the container is stopped.
+`constraints.timeoutMinutes` is the deadline for each run, from start or resume to pull request, `constraints.maxTotalMinutes` limits the total running time across runs, and `constraints.maxCostUsd` is the budget for the task's model cost. `cancel`, the deadline and the budget stop the running step: the agent process group or the container is stopped.
 
 Each task id holds an exclusive lock while it runs, so the CLI and the MCP server never run the same task at the same time. A new `run` for a task id that already has stored state is rejected; use `resume`.
 
@@ -103,7 +103,7 @@ A stopped task stores `failure: { kind, reason, at }`. `status` shows it with `r
 | `provider_error`       | A provider call failed or returned output with the wrong shape, after retries | Yes       | No                          |
 | `infra`                | Worktree, Git or other infrastructure failed                                  | Yes       | No                          |
 | `deadline_exceeded`    | `timeoutMinutes` passed                                                       | Yes       | No                          |
-| `budget_exceeded`      | `maxCostUsd` reached                                                          | No        | No                          |
+| `budget_exceeded`      | `maxCostUsd` or `maxTotalMinutes` reached                                     | No        | No                          |
 | `cancelled`            | `cancel`                                                                      | No        | No                          |
 | `policy_violation`     | Scope guard, secret gate, Git integrity, moved branch, no independent review  | No        | No                          |
 | `plan_rejected`        | Plan validation rejected the plan                                             | No        | No                          |
@@ -209,10 +209,10 @@ Sandbox and pipeline settings:
 | `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` / `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | Full URL for one signal, used as is. A signal without an endpoint is not exported                                       |
 | `OTEL_EXPORTER_OTLP_HEADERS`                                              | `key=value,...`, URL-encoded, for example the receiver's API key header. A user name or password in the URL is rejected |
 | `OTEL_EXPORTER_OTLP_PROTOCOL`                                             | Only `http/json`. Any other value stops every command                                                                   |
-| `OTEL_EXPORTER_OTLP_TIMEOUT`                                              | Milliseconds per request, default 10000                                                                                 |
+| `OTEL_EXPORTER_OTLP_TIMEOUT`                                              | Milliseconds per batch, retries included, default 10000                                                                 |
 | `OTEL_SERVICE_NAME`                                                       | `service.name` of the export, default `nokto-agent-orchestrator`                                                        |
 
-Each audit line becomes a log record with the line as its body and `nokto.audit.seq`, `nokto.audit.hash` and `nokto.audit.prev_hash` as attributes. Each `provider_call` becomes a span with provider, role, model, CLI version, cost and tokens, under one trace per `run`, `resume` or `publish` (root span `task <id>`). The trace id is in the `telemetry_export` event. The export sends the redacted events, with file paths, branch names, reasons and costs, to the receiver. A receiver that fails stops nothing: when the run ends, the failure is written to the audit file as `telemetry_export_failed`. `doctor` shows the endpoints without query string and the header names, never their values.
+Each audit line becomes a log record with the line as its body and `nokto.audit.seq`, `nokto.audit.hash` and `nokto.audit.prev_hash` as attributes. Each `provider_call` becomes a span with provider, role, model, CLI version, cost and tokens, under one trace per `run`, `resume` or `publish` (root span `task <id>`). The trace id is in the `telemetry_export` event. The export sends the redacted events, with file paths, branch names, reasons and costs, to the receiver. A receiver that fails stops nothing: when the run ends, the failure is written to the audit file as `telemetry_export_failed`. A network error or status 429, 502, 503 or 504 is retried with increasing delay, or after `Retry-After`, for as long as `OTEL_EXPORTER_OTLP_TIMEOUT` allows. A retry can give the receiver the same record twice; `nokto.audit.seq` and `nokto.audit.hash` identify it. `doctor` shows the endpoints without query string and the header names, never their values.
 
 Check which providers, binaries and sandbox components are actually available in the environment:
 
@@ -363,7 +363,8 @@ See `tasks/example.yaml` for a complete example.
 | `testRequirements.commands`            | Commands executed through the allowlist during verification                           |
 | `constraints.maxRetries`               | Maximum number of correction attempts                                                 |
 | `constraints.timeoutMinutes`           | Deadline for each run, from start or resume to pull request (default 30)              |
-| `constraints.maxCostUsd`               | Budget for the task's reported model cost; optional                                   |
+| `constraints.maxTotalMinutes`          | Total running time for the task across `run` and `resume` (1–1440); optional          |
+| `constraints.maxCostUsd`               | Budget for the task's model cost, reported or calculated; optional                    |
 | `constraints.allowedImplementers`      | Implementation agents that may be used                                                |
 | `constraints.reviewers`                | Review providers in order of preference (`claude`, `gemini`)                          |
 | `constraints.secondaryReviewers`       | Secondary-review providers in order of preference (`codex`, `gemini`)                 |
@@ -393,7 +394,7 @@ Run the complete validation chain:
 pnpm run lint && pnpm run format:check && pnpm run typecheck && pnpm run test && pnpm run build
 ```
 
-The suite has 623 tests in 48 files: 596 pass and 27 are skipped because they need real provider binaries, Docker, a real gitleaks binary or paid calls.
+The suite has 657 tests in 49 files: 630 pass and 27 are skipped because they need real provider binaries, Docker, a real gitleaks binary or paid calls.
 
 The worktree-isolation and verification tests use real Git repositories in temporary directories, not mocks.
 
@@ -437,7 +438,7 @@ Directly observed by running the commands below against this repository:
 | `pnpm run lint`                                                         | Clean (ESLint)                                            |
 | `pnpm run format:check`                                                 | Clean (Prettier)                                          |
 | `pnpm run typecheck`                                                    | Clean (`tsc --noEmit`)                                    |
-| `pnpm run test`                                                         | 596 passed, 27 skipped (48 test files)                    |
+| `pnpm run test`                                                         | 630 passed, 27 skipped (49 test files)                    |
 | `pnpm run test:coverage`                                                | 90.86 % line coverage in `src/` (requirement: 85 %)       |
 | CLI contract test (claude 2.1.352, codex 0.179.0)                       | 11 passed                                                 |
 | Sandbox tests with Docker 29.9.3                                        | 38 passed (6 files, 11 against real Docker)               |
@@ -499,11 +500,12 @@ pnpm run cli -- run --task tasks/example.yaml
 
 Environment variables for the Gemini provider:
 
-| Variable                   | Purpose                                                                        |
-| -------------------------- | ------------------------------------------------------------------------------ |
-| `GEMINI_API_KEY`           | Enables the Gemini provider (code review and secondary review)                 |
-| `GEMINI_MODEL`             | Gemini model id, default `gemini-3.6-flash` — exact model ids change over time |
-| `AGENT_GEMINI_TIMEOUT_SEC` | Timeout in seconds per Gemini call, default 600                                |
+| Variable                          | Purpose                                                                        |
+| --------------------------------- | ------------------------------------------------------------------------------ |
+| `GEMINI_API_KEY`                  | Enables the Gemini provider (code review and secondary review)                 |
+| `GEMINI_MODEL`                    | Gemini model id, default `gemini-3.6-flash` — exact model ids change over time |
+| `AGENT_GEMINI_TIMEOUT_SEC`        | Timeout in seconds per Gemini call, default 600                                |
+| `AGENT_GEMINI_PRICE_USD_PER_MTOK` | Your price for the model; see [Cost control](#cost-control)                    |
 
 ## Cost control
 
@@ -513,10 +515,16 @@ The following settings limit resource usage:
 
 - `constraints.maxCostUsd` is the budget for the task. Before every model call the orchestrator checks the reported cost so far, and stops the task as `budget_exceeded` when the budget is used up. Each Claude call gets `--max-budget-usd` set to the smaller of `AGENT_CLAUDE_MAX_BUDGET_USD` and what remains of the budget.
 - `constraints.timeoutMinutes` is the deadline for each run (start or resume). Every provider call and verification command gets at most the remaining time, and the running call is stopped when the deadline passes (`deadline_exceeded`, resumable).
+- `constraints.maxTotalMinutes` (optional) is the total running time for the task across `run` and `resume`. Time between runs does not count. When it is used up the running step is stopped and the task is final (`budget_exceeded`). If the change is already verified, the task ends as `completed` and `publish` opens the pull request.
 - `constraints.maxRetries` limits the number of implementation attempts, and `AGENT_STEP_RETRIES` the retries of each model step.
 - `AGENT_CLAUDE_TIMEOUT_SEC` (default 900), `AGENT_CODEX_TIMEOUT_SEC` (default 1800) and `AGENT_GEMINI_TIMEOUT_SEC` (default 600) limit each provider call.
 
-Usage is stored in the task state (`usage`: cost, calls, calls without a price, input and output tokens) and in the audit log (`provider_call`). Only Claude reports cost (`total_cost_usd`). Codex and Gemini report tokens but no price, so their calls are counted in `unpricedCalls` and are not covered by `maxCostUsd`. A call that is stopped by timeout, deadline or cancellation reports nothing, so its cost is not recorded.
+Usage is stored in the task state (`usage`: cost, calls, calls without a complete price, input and output tokens; `activeMs`: running time) and in the audit log (`provider_call`). Claude reports its own cost (`total_cost_usd`). Codex and Gemini report tokens but no cost:
+
+- Set the price of the model you use, in USD per million tokens, and their cost is calculated and counts against `maxCostUsd`: `AGENT_CODEX_PRICE_USD_PER_MTOK` and `AGENT_GEMINI_PRICE_USD_PER_MTOK`, in the form `input=<USD>,output=<USD>[,cached=<USD>]`. Without `cached`, cached input tokens cost the same as other input. The orchestrator has no built-in prices. The result is an estimate (`costEstimated: true` in `provider_call`): one flat price, without tiers or discounts. Neither provider can stop a call at a cost limit, so one call can go over the budget; the next is not started.
+- Without a price their calls are counted in `unpricedCalls` and are not covered by `maxCostUsd`.
+
+A call that is stopped by timeout, deadline or cancellation is counted and audited (`timedOut` or `aborted`), with the cost it managed to report. If it reported none, it is counted in `unpricedCalls`. For Claude, `maxBudgetUsd` in `provider_call` shows the limit the call was given. When `unpricedCalls` is above 0, the task can have cost more than `costUsd` shows, and the budget can be exceeded by those calls.
 
 ## Operations
 

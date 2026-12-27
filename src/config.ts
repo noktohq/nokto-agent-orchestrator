@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseTokenPrice, TokenPriceError, type TokenPrice } from './providers/pricing.js';
 import { loadOtlpSettings, OtlpConfigError, type OtlpSettings } from './telemetry/otlp.js';
 
 /** Pakkens rot (samme fra src/ og dist/). */
@@ -37,6 +38,20 @@ function floatEnvOptional(name: string): number | undefined {
     throw new ConfigError(`Ugyldig miljøvariabel ${name}="${raw}" — må være et positivt tall`);
   }
   return n;
+}
+
+function priceEnv(name: string): TokenPrice | undefined {
+  const raw = optionalEnv(name);
+  if (raw === undefined) return undefined;
+  try {
+    return parseTokenPrice(raw);
+  } catch (err) {
+    if (!(err instanceof TokenPriceError)) throw err;
+    throw new ConfigError(
+      `Ugyldig miljøvariabel ${name}="${raw}": ${err.message}. ` +
+        'Formen er input=<USD>,output=<USD>[,cached=<USD>], i USD per million tokens.'
+    );
+  }
 }
 
 const SANDBOX_MODES = ['read-only', 'workspace-write', 'danger-full-access'] as const;
@@ -80,10 +95,14 @@ export interface OrchestratorConfig {
   codexModel: string | undefined;
   codexSandbox: CodexSandboxMode;
   codexTimeoutSec: number;
+  /** Operatørens pris for Codex-modellen. Utelatt: kostnaden for Codex-kall er ukjent. */
+  codexPrice?: TokenPrice;
 
   geminiApiKey: string | undefined;
   geminiModel: string;
   geminiTimeoutSec: number;
+  /** Operatørens pris for Gemini-modellen. Utelatt: kostnaden for Gemini-kall er ukjent. */
+  geminiPrice?: TokenPrice;
 
   githubToken: string | undefined;
   githubApiBase: string;
@@ -138,6 +157,9 @@ export function loadConfig(): OrchestratorConfig {
     throw err;
   }
 
+  const codexPrice = priceEnv('AGENT_CODEX_PRICE_USD_PER_MTOK');
+  const geminiPrice = priceEnv('AGENT_GEMINI_PRICE_USD_PER_MTOK');
+
   const config: OrchestratorConfig = {
     repoRoot,
     stateDir,
@@ -155,10 +177,12 @@ export function loadConfig(): OrchestratorConfig {
     codexModel: optionalEnv('AGENT_CODEX_MODEL'),
     codexSandbox: sandboxEnv('AGENT_CODEX_SANDBOX', 'workspace-write'),
     codexTimeoutSec: intEnv('AGENT_CODEX_TIMEOUT_SEC', 1800),
+    ...(codexPrice !== undefined ? { codexPrice } : {}),
 
     geminiApiKey: optionalEnv('GEMINI_API_KEY'),
     geminiModel: optionalEnv('GEMINI_MODEL') ?? DEFAULT_GEMINI_MODEL,
     geminiTimeoutSec: intEnv('AGENT_GEMINI_TIMEOUT_SEC', 600),
+    ...(geminiPrice !== undefined ? { geminiPrice } : {}),
 
     githubToken: optionalEnv('GITHUB_TOKEN'),
     githubApiBase: optionalEnv('GITHUB_API_BASE') ?? 'https://api.github.com',
