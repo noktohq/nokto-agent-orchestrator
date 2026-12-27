@@ -154,9 +154,16 @@ export class TaskRun {
     }
   }
 
-  /** Oppgavens kjøretid så langt i millisekunder, med tidligere kjøringer. */
+  /**
+   * Oppgavens kjøretid så langt i millisekunder, med tidligere kjøringer. Er oppgaven stoppet fordi
+   * den samlede tiden er brukt opp, er svaret minst hele grensen: timeren kan gå av et millisekund
+   * før klokken har nådd fristen.
+   */
   activeMs(): number {
-    return (this.opts.priorActiveMs ?? 0) + Math.max(0, this.now() - this.startedAt);
+    return Math.max(
+      this.reason === 'total_time' ? (this.opts.maxTotalMinutes ?? 0) * 60_000 : 0,
+      (this.opts.priorActiveMs ?? 0) + Math.max(0, this.now() - this.startedAt)
+    );
   }
 
   remainingMs(): number {
