@@ -1,6 +1,6 @@
 {
   "name": "nokto-agent-orchestrator",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "AI-agenter som leverer kode via pull request — Claude Code + Codex + Gemini med worktree-isolasjon, command-allowlist og hemmelighetsskanning",
   "license": "MIT",
   "repository": {

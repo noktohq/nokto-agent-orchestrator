@@ -530,6 +530,9 @@ See [RUNBOOK.md](RUNBOOK.md) for:
 - the audit chain and quarantine bundles
 - telemetry export failures
 - incident handling
+- releases
+
+Changes per version, with upgrade steps, are in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
