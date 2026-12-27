@@ -28,6 +28,12 @@ waiting:
 blockers: []
 decisions_needed: []
 done:
+  - what: 'Nettside: nytt OG-bilde (docs/social-preview.png, 1280×640, 384 KB) i samme design som
+      premiumvideoen, med testtall fra main (540 tester, 513 bestått, 27 hoppet over, 07d0852);
+      og:description, og:image:alt og ny twitter:image:alt oppdatert; ?v=20261227 på bilde-URL-ene
+      for å bryte cache hos plattformene'
+    at: '2026-12-27'
+    evidence: 'PR #20; CI og Pages-deploy kan ikke kjøre før GitHub opphever fakturalåsen på kontoen'
   - what: 'P1-4: hashkjede i auditloggen (seq, prevHash, hash) og nokto-agent audit verify; git bundle i
       karantene før grenen slettes ved scope-brudd, Git-integritetsfeil og flyttet gren; cliVersion i
       provider_call; OTLP/HTTP JSON-eksport av auditlinjer som loggposter og provider_call som spans;
@@ -322,7 +328,7 @@ security_findings:
     status: accepted
     ref: 'SECURITY.md: Known limitations'
     since: '2026-12-20'
-updated_at: '2026-12-26T12:07:08Z'
+updated_at: '2026-12-27T03:35:02Z'
 sources:
   - README.md
   - RUNBOOK.md
