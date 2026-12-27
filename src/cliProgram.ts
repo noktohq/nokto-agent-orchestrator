@@ -93,7 +93,7 @@ export function buildProgram(io: CliIo, exit: { code: number }): Command {
     .description(
       'Nokto multi-agent-orkestrator — Claude Code + OpenAI Codex + Google Gemini + GitHub'
     )
-    .version('1.0.0');
+    .version('2.0.0');
 
   program
     .command('doctor')

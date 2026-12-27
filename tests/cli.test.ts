@@ -21,6 +21,10 @@ import {
  * argv, prompt på stdin, tolking av svarene, vaktene, push og PR kjører som i drift.
  */
 
+const packageJson = JSON.parse(readFileSync(resolve(PKG_ROOT, 'package.json'), 'utf8')) as {
+  version: string;
+};
+
 interface CliResult {
   code: number;
   stdout: string;
@@ -81,7 +85,7 @@ describe('CLI: argumenter og feilmeldinger', () => {
   it('--version og --help gir exit 0', async () => {
     const version = await cli('--version');
     expect(version.code).toBe(0);
-    expect(version.stdout.trim()).toBe('1.0.0');
+    expect(version.stdout.trim()).toBe(packageJson.version);
 
     const help = await cli('--help');
     expect(help.code).toBe(0);

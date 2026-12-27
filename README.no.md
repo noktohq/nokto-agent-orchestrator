@@ -485,6 +485,9 @@ Se [RUNBOOK.no.md](RUNBOOK.no.md) for:
 - auditkjeden og karantenebundler
 - feil ved telemetrieksport
 - hendelseshåndtering
+- utgivelser
+
+Endringer per versjon, med oppgraderingssteg, står i [CHANGELOG.md](CHANGELOG.md) (engelsk).
 
 ## Lisens
 

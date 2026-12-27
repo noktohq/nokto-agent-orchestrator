@@ -264,3 +264,22 @@ En feilet kjøring oppgir fasen og feiltypen. Revisjonsartefakten har hele hende
 5. **En kjøring brukte `--unsafe-host`** — hendelsen `sandbox_disabled` viser at agentene og verifiseringen kjørte på verten. Regn alle filer og all legitimasjon orkestratorens bruker kan lese som synlig for leverandøren, og roter det som betyr noe.
 6. **Auditkjeden godkjennes ikke** — se [Auditkjede](#auditkjede).
 7. **Rulle tilbake selve orkestratoren** — den skriver aldri utenfor sine egne worktrees, status- og auditkataloger under kjøring; `git revert` av commiten som introduserte den er trygt.
+
+## Utgivelse
+
+Utgivelser tagges for hånd på `main`. Versjonsnummeret står i `package.json`, `src/cliProgram.ts` og `src/mcp/tools.ts`; CLI- og MCP-testene feiler når de er ulike.
+
+1. Kjør [E2E-røyktesten](#e2e-røyktest) på `main` og bekreft at den er grønn.
+2. Bytt ut `unreleased` i versjonens overskrift i `CHANGELOG.md` med datoen, via pull request.
+3. Tagg den flettede commiten:
+
+   ```bash
+   git tag -a v2.0.0 -m "v2.0.0" <commit>
+   ```
+
+   ```bash
+   git push origin v2.0.0
+   ```
+
+4. Lag GitHub-utgivelsen fra taggen, med versjonens avsnitt i `CHANGELOG.md` som tekst.
+5. Oppdater versjonen i `docs/index.html` via pull request: sidetittelen, `og:title`, `twitter:title`, lenkene til utgivelsen, lenken til `SECURITY.md` og `npm install`-kommandoen. Gjør dette etter at taggen finnes. Siden publiseres fra `main`, så lenkene og installasjonskommandoen feiler frem til da.

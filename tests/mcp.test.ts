@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -22,6 +23,10 @@ import {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- JSON fra verktøyene
 type Json = any;
+
+const packageJson = JSON.parse(readFileSync(resolve(PKG_ROOT, 'package.json'), 'utf8')) as {
+  version: string;
+};
 
 interface ToolResult {
   isError: boolean;
@@ -65,6 +70,7 @@ afterEach(async () => {
 
 describe('MCP: verktøyene', () => {
   it('lister de åtte verktøyene med inputskjema', async () => {
+    expect(client.getServerVersion()?.version).toBe(packageJson.version);
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
       'agent_cancel_task',

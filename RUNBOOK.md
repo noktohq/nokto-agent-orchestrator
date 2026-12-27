@@ -264,3 +264,22 @@ A failed run names the phase and the failure kind. The audit artifact holds the 
 5. **A run used `--unsafe-host`** — the `sandbox_disabled` event records that the agents and verification ran on the host. Treat every file and credential the orchestrator's user can read as visible to the provider, and rotate what matters.
 6. **The audit chain does not verify** — see [Audit chain](#audit-chain).
 7. **Rolling back the orchestrator itself** — it never writes outside its own worktrees, state and audit directories during a run; `git revert` of the commit that introduced it is safe.
+
+## Release
+
+Releases are tagged by hand on `main`. The version number is in `package.json`, `src/cliProgram.ts` and `src/mcp/tools.ts`; the CLI and MCP tests fail when they differ.
+
+1. Run the [E2E smoke test](#e2e-smoke-test) on `main` and confirm that it is green.
+2. Replace `unreleased` in the version's heading in `CHANGELOG.md` with the date, through a pull request.
+3. Tag the merged commit:
+
+   ```bash
+   git tag -a v2.0.0 -m "v2.0.0" <commit>
+   ```
+
+   ```bash
+   git push origin v2.0.0
+   ```
+
+4. Create the GitHub release from the tag, with the version's section in `CHANGELOG.md` as the text.
+5. Update the version in `docs/index.html` through a pull request: the page title, `og:title`, `twitter:title`, the release links, the `SECURITY.md` link and the `npm install` command. Do this after the tag exists. The page is published from `main`, so the links and the install command fail until then.
