@@ -3,13 +3,13 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>NOKTO Agent Orchestrator v1.0.0 – Automatisert utvikling</title>
+    <title>NOKTO Agent Orchestrator v2.0.0 – Automatisert utvikling</title>
     <meta
       name="description"
       content="Automatiser programmering, testing og kodegjennomgang med Claude Code, Codex og Gemini. Utvikleren godkjenner endringene."
     />
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="NOKTO Agent Orchestrator v1.0.0" />
+    <meta property="og:title" content="NOKTO Agent Orchestrator v2.0.0" />
     <meta
       property="og:description"
       content="Automatisert programvareutvikling. Tre AI-leverandører. Menneskelig kontroll. 630 beståtte tester i CI på main."
@@ -27,7 +27,7 @@
       content="NOKTO Agent Orchestrator. Du bestemmer. 657 tester på main, 630 bestått, 91,14 % linjedekning, MIT-lisens. Claude Code, Codex og Gemini."
     />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="NOKTO Agent Orchestrator v1.0.0" />
+    <meta name="twitter:title" content="NOKTO Agent Orchestrator v2.0.0" />
     <meta
       name="twitter:image"
       content="https://noktohq.github.io/nokto-agent-orchestrator/social-preview.png?v=20261227-3"
@@ -389,8 +389,8 @@
         <span class="titlebar-path">edin@nokto:~/nokto-agent-orchestrator</span>
         <nav class="titlebar-links">
           <a href="https://github.com/noktohq/nokto-agent-orchestrator">GitHub ↗</a>
-          <a href="https://github.com/noktohq/nokto-agent-orchestrator/releases/tag/v1.0.0"
-            >v1.0.0 ↗</a
+          <a href="https://github.com/noktohq/nokto-agent-orchestrator/releases/tag/v2.0.0"
+            >v2.0.0 ↗</a
           >
         </nav>
       </div>
@@ -416,8 +416,8 @@
             manuelt utviklingsarbeid uten å gi slipp på kontrollen.
           </p>
           <div class="stat-line">
-            <a href="https://github.com/noktohq/nokto-agent-orchestrator/releases/tag/v1.0.0"
-              >v1.0.0</a
+            <a href="https://github.com/noktohq/nokto-agent-orchestrator/releases/tag/v2.0.0"
+              >v2.0.0</a
             ><span class="stat-sep">·</span> <a href="#arbeidsflyt">10 steg</a
             ><span class="stat-sep">·</span> <a href="#testing">630 beståtte tester på main</a
             ><span class="stat-sep">·</span> <a href="#sikkerhet">argv-only exec</a
@@ -511,8 +511,8 @@
               <span>
                 <div class="log-title">Verifisering</div>
                 <div class="log-detail">
-                  Oppgavens egne <code>testRequirements.commands</code> kjøres i worktreet, gjennom
-                  kommando-allowlisten.
+                  Oppgavens egne <code>testRequirements.commands</code> kjøres i worktreet, i
+                  Docker-sandboxen og gjennom kommando-allowlisten.
                 </div>
               </span>
             </div>
@@ -633,9 +633,10 @@
             </tr>
           </table>
           <p class="lede" style="margin-top: 20px">
-            Push-vakten er ikke en sikkerhetssandkasse for selve agentprosessen. Bruk separat
-            OS-bruker eller container uten push-legitimasjon for en hard isolasjonsgrense. Se
-            <a href="https://github.com/noktohq/nokto-agent-orchestrator/blob/v1.0.0/SECURITY.md"
+            Agentene og testkommandoene kjører i en Docker-sandbox med skrivebeskyttet rotfilsystem
+            og nettverk bare til oppgitte verter. <code>--unsafe-host</code> kjører dem på verten i
+            stedet, og skrives til auditloggen. Se
+            <a href="https://github.com/noktohq/nokto-agent-orchestrator/blob/v2.0.0/SECURITY.md"
               >sikkerhetsmodellen og kjente begrensninger</a
             >.
           </p>
@@ -651,7 +652,7 @@
           <div class="transcript">
             <div class="cmd"><span class="prompt"></span>nokto-agent doctor</div>
             <div class="out ok">✓ git 2.43.0 tilgjengelig</div>
-            <div class="out ok">✓ claude innlogget — planlegging/gjennomgang klar</div>
+            <div class="out ok">✓ claude funnet — planlegging/gjennomgang klar</div>
             <div class="out blocked">
               ✗ codex ikke installert
               <span class="why"
@@ -668,8 +669,11 @@ pnpm install
 cp .env.example .env
 pnpm run build
 
-<span class="c"># direkte fra GitHub (bygger automatisk via prepare-script)</span>
-npm install github:noktohq/nokto-agent-orchestrator#v1.0.0</pre>
+<span class="c"># sandbox-imaget (Docker er påkrevd)</span>
+docker build -t nokto-agent-sandbox:latest sandbox/
+
+<span class="c"># direkte fra GitHub (krever npm 11, bygger automatisk via prepare-script)</span>
+npm install github:noktohq/nokto-agent-orchestrator#v2.0.0</pre>
         </section>
 
         <section id="cli">
@@ -708,12 +712,20 @@ npm install github:noktohq/nokto-agent-orchestrator#v1.0.0</pre>
               <td>Kansellerer en pågående oppgave</td>
             </tr>
             <tr>
+              <td>publish</td>
+              <td>Oppretter PR for en fullført oppgave der PR-opprettelsen feilet</td>
+            </tr>
+            <tr>
               <td>review</td>
               <td>Frittstående kodegjennomgang av en gitt worktree/mappe</td>
             </tr>
             <tr>
               <td>verify</td>
               <td>Kjører <code>testRequirements.commands</code> fra oppgavekontrakten</td>
+            </tr>
+            <tr>
+              <td>audit verify</td>
+              <td>Kontrollerer at auditloggen ikke er endret</td>
             </tr>
           </table>
         </section>
@@ -735,7 +747,7 @@ pnpm run lint && pnpm run format:check && pnpm run typecheck && pnpm run test &&
             produksjonsavhengighetssjekk og hemmelighetsskanning på hver push til main og hver pull
             request. Worktree-testene bruker ekte midlertidige Git-repositorier. CLI og MCP testes
             ende til ende mot falske agenter og en falsk GitHub. Den ordinære CI-en gjør ingen
-            betalte kall.
+            betalte kall, og v2.0.0 er ikke kjørt ende til ende med ekte modellkall.
           </p>
         </section>
 
@@ -747,8 +759,8 @@ pnpm run lint && pnpm run format:check && pnpm run typecheck && pnpm run test &&
             <a href="https://github.com/noktohq/nokto-agent-orchestrator"
               >github.com/noktohq/nokto-agent-orchestrator</a
             ><br />
-            <a href="https://github.com/noktohq/nokto-agent-orchestrator/releases/tag/v1.0.0"
-              >Offisiell release v1.0.0</a
+            <a href="https://github.com/noktohq/nokto-agent-orchestrator/releases/tag/v2.0.0"
+              >Offisiell release v2.0.0</a
             ><br />
             <span class="prompt"></span>git clone
             https://github.com/noktohq/nokto-agent-orchestrator.git<span class="caret"></span>
