@@ -615,13 +615,9 @@ tail.
 - Inspection calls ignore the global Git config. A repository that relies on
   `safe.directory` from global config (owned by another user) is expected to
   fail closed; this has not been tested.
-- `pnpm audit --prod` reports no known vulnerabilities (verified
-  2026-11-13). The full `pnpm audit` (including dev dependencies) reports one
-  moderate advisory, GHSA-g3hv-75wg-m249, in `minimatch@10.2.6` via
-  `@typescript-eslint/*`. Only `minimatch >=11.0.1` is patched, and the latest
-  `@typescript-eslint` (8.72.2) still requires `minimatch ^10.2.2`, so it is
-  left for an upstream fix instead of overriding a major version. It is a lint
-  tool dependency and never ships in the runtime.
+- `pnpm audit` reports no known vulnerabilities, dev dependencies included
+  (verified 2026-12-27). CI fails only on high or critical advisories in
+  production dependencies (`pnpm audit --prod --audit-level=high`).
 - Gemini is called over the network via `@google/genai` with no CLI sandbox;
   it is restricted to review roles and only ever receives diff text, never
   file-write access.
