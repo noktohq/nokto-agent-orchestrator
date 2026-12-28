@@ -55,6 +55,10 @@ done:
     at: '2026-12-28'
     evidence: '193 nettleserkontroller i Chromium fra 320 til 1920 px uten feil; heroen målt på 16 skjermstørrelser;
       lint, format:check, typecheck og check:site grønne; vitest 687 bestått, 30 hoppet over'
+  - what: 'Node.js 22.13 er minstekravet (var 22.12): package.json, README og docs/utviklere. eslint 10 krever det'
+    at: '2026-12-28'
+    evidence: 'På Node 22.13.0: vitest 687 bestått, 30 hoppet over; lint, format:check, typecheck, check:site,
+      test:counts, bygg og pnpm audit --prod grønne'
   - what: 'Ny nettside for bedriftskunder: docs/index.html, docs/utviklere/, docs/assets/ og docs/social-preview.png.
       «Be om demo» går til kontaktskjemaet på nokto.no med kilden nao-<plass>. pnpm run check:site kontrollerer
       lenker, versjon og demo-lenker, også i CI-jobben validate. Motoren er uendret'
@@ -278,7 +282,7 @@ milestones:
     date: '2026-12-22'
     evidence: 'PR #18, merge-commit 312f58c på main'
 environment:
-  runtime: Node 22.12+, pnpm 9; Docker og sandbox-image med claude og codex (sandbox/Dockerfile); gitleaks 8
+  runtime: Node 22.13+, pnpm 9; Docker og sandbox-image med claude og codex (sandbox/Dockerfile); gitleaks 8
     valgfritt (AGENT_GITLEAKS); GEMINI_API_KEY valgfritt; claude/codex på verten bare med --unsafe-host
   deploy: CLI/MCP-prosess lokalt; deploy/cloudrun for endepunkt
   url: null
@@ -400,7 +404,7 @@ security_findings:
     status: accepted
     ref: 'SECURITY.md: Known limitations'
     since: '2026-12-20'
-updated_at: '2026-12-28T04:49:00Z'
+updated_at: '2026-12-28T06:30:00Z'
 sources:
   - README.md
   - RUNBOOK.md

@@ -186,7 +186,7 @@ pytest
 
 ## Requirements
 
-- Node.js 22.12 or later
+- Node.js 22.13 or later
 - pnpm 9
 - `AGENT_ORCH_REPO_ROOT`: the root of the Git repository the orchestrator works in. A relative path is resolved from the working directory. There is no default: without it every command stops, `doctor` included
 - Docker, with the daemon on the same host as the orchestrator, and the sandbox image with [`claude`](https://docs.claude.com/claude-code) and [`codex`](https://developers.openai.com/codex) for all agent roles and verification:

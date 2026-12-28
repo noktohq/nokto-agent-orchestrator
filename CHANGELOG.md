@@ -6,7 +6,7 @@ Version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- **Node.js 22.12 or later is required** (was 20). `commander` 15 has required it since 1.0.0, and Node.js 20 no longer gets security updates. CI and the Cloud Run image also use Node.js 22.
+- **Node.js 22.13 or later is required** (was 20). `commander` 15 has required 22.12 since 1.0.0, ESLint 10 (development only) requires 22.13, and Node.js 20 no longer gets security updates. CI and the Cloud Run image also use Node.js 22.
 
 ## 2.1.0 – 2026-12-28
 
