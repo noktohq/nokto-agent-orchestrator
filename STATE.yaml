@@ -41,7 +41,8 @@ done:
     at: '2026-12-28'
     evidence: 'Commit f1ac1b7, TESTRAPPORT.md: vitest 52 filer, 687 bestått, 30 hoppet over; linjedekning 91,44 %
       i src/; 53 sandbox-tester mot Docker 29.10.2, også fra kø til PR med falske modellsvar; 11
-      CLI-kontrakttester; 21 gitleaks-tester; 15 av 15 innlagte feil oppdaget. CI er ikke kjørt ennå'
+      CLI-kontrakttester; 21 gitleaks-tester; 15 av 15 innlagte feil oppdaget. PR #34: CI grønn på ba564ee
+      (validate, cli-contract, sandbox, security)'
   - what: 'Codex som ikke kan skrive i sandboxen, oppdages uten modellkall (doctor: sandbox.codexWriteBlocker),
       neste i allowedImplementers brukes, og run stopper før betalt planlegging når ingen kan brukes. Nytt
       OG-bilde for v2.0.0 i docs/social-preview.png'
@@ -261,8 +262,8 @@ last_checkpoint:
   verified:
     - 'Alle suiter, lint, format, typer, bygg, pnpm audit og mutasjonssjekk lokalt på f1ac1b7 (TESTRAPPORT.md)'
     - 'Installasjon fra f1ac1b7 med npm 11: nokto-agent --version = 2.1.0'
+    - 'CI på ba564ee: validate, cli-contract, sandbox og security grønne'
   not_verified:
-    - 'CI på v2.1.0 (kjører når pull requesten åpnes)'
     - 'E2E-røyktesten med ekte CLI-er og modellkall: ikke kjørt (testrepoet mangler
       ruleset; token og nøkler er ikke lagt inn)'
     - 'Workflowen e2e-smoke.yml på GitHub (hoppes over til E2E_REPO er satt)'
@@ -280,7 +281,7 @@ last_checkpoint:
     - 'P1-5: første ekte kjøring av røyktesten og ukentlig grønn'
     - 'P1-2: bekreft med et ekte kall om Claude oppgir kostnaden når det stoppes'
   blockers: []
-  next_action: 'Åpne pull request for v2.1.0 og kontroller CI. Etter flettingen: tag og utgivelse, og så nettsiden'
+  next_action: 'Eier fletter PR #34. Deretter: tag v2.1.0 og GitHub-utgivelse på merge-commiten, og så nettsiden'
 last_session: null
 security_findings:
   - what: allowedPaths håndheves ikke strukturelt mot implementerers diff (kjent gap)

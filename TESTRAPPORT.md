@@ -20,7 +20,7 @@ Kjørt 2026-12-28 på commit `f1ac1b7` (all kode og alle tester i v2.1.0). Commi
 | npm (installasjonstesten)   | 11.21.3                                           |
 | Leverandørnøkler            | Ingen. Ingen betalte modellkall er gjort          |
 
-**Avvik fra CI:** Sandbox-imaget er bygget på `node:22-bookworm` i stedet for `node:22-bookworm-slim`, fordi testmaskinen ikke når Debians pakkespeil. Git og Python kommer da fra grunnimaget. CLI-versjonene og oppsettet ellers er de samme. CI bygger fra `sandbox/Dockerfile` og kjører på Node 20; CI er ikke kjørt på v2.1.0 ennå.
+**Avvik fra CI:** Sandbox-imaget er bygget på `node:22-bookworm` i stedet for `node:22-bookworm-slim`, fordi testmaskinen ikke når Debians pakkespeil. Git og Python kommer da fra grunnimaget. CLI-versjonene og oppsettet ellers er de samme. CI bygger fra `sandbox/Dockerfile` og kjører på Node 20. Se [CI](#ci).
 
 ## Resultater
 
@@ -40,6 +40,19 @@ Kjørt 2026-12-28 på commit `f1ac1b7` (all kode og alle tester i v2.1.0). Commi
 | Mutasjonssjekk                            | Se [under](#mutasjonssjekk)                                                          | 15 av 15 feil oppdaget                                                                                          | 42 s |
 
 Én test er ikke kjørt i noen suite: `tests/integration/providers.integration.test.ts` gjør betalte kall og krever `RUN_LIVE_PROVIDER_TESTS=1` og nøkler.
+
+## CI
+
+Kjørt 2026-12-28 på commit `ba564ee`, som har samme kode og tester som `f1ac1b7`: [kjøring 52199998889](https://github.com/noktohq/nokto-agent-orchestrator/actions/runs/52199998889). Node 20.20.2 på GitHubs egne maskiner. Alle fire jobbene besto.
+
+| Jobb                                    | Resultat                                                                                                                                                       |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Lint, format, typecheck, test, build    | 687 bestått, 30 hoppet over, 0 feil. Linjer 91,44 %, grener 82,73 %                                                                                            |
+| Sandbox (Docker)                        | 53 bestått, 0 hoppet over. Imaget er bygget fra `sandbox/Dockerfile` på `node:22-bookworm-slim`, og begge testene av hele flyten fra kø til pull request besto |
+| CLI contract (claude, codex)            | 11 bestått                                                                                                                                                     |
+| Vulnerability audit and secret scanning | 21 gitleaks-tester bestått, ingen kjente sårbarheter, ingen hemmeligheter funnet                                                                               |
+
+CI og den lokale kjøringen ga samme antall tester og samme linjedekning.
 
 ## Hva testene for det nye beviser
 
