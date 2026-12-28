@@ -2,7 +2,7 @@
 
 # nokto-agent-orchestrator
 
-**AI that writes code can change the wrong files, leak a secret or approve its own work. This system sets the limits: one AI writes, another reviews, the tests must pass, and a person decides.**
+**AI writes the code. A person decides.**
 
 [![CI](https://github.com/noktohq/nokto-agent-orchestrator/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/noktohq/nokto-agent-orchestrator/actions/workflows/ci.yml)
 
@@ -572,9 +572,7 @@ Changes per version, with upgrade steps, are in [CHANGELOG.md](CHANGELOG.md).
 
 ## Need this in your business?
 
-I build AI systems, integrations and custom software for companies. [Edin Nokto](https://github.com/noktohq), Founder | Systems Architect & AI Engineer.
-
-**[Tell me what you want to automate →](https://nokto.no/en/kontakt/?fra=github-agent-orchestrator#kontaktForm)** Reply within one business day. Fixed price before I start.
+**[Tell me what you want to automate →](https://nokto.no/en/kontakt/?fra=github-agent-orchestrator#kontaktForm)**
 
 ## License
 

@@ -2,7 +2,7 @@
 
 # nokto-agent-orchestrator
 
-**AI som skriver kode, kan endre feil filer, lekke en hemmelighet eller godkjenne sitt eget arbeid. Systemet setter grensene: én AI skriver, en annen kontrollerer, testene må bestå, og et menneske avgjør.**
+**AI skriver koden. Et menneske avgjør.**
 
 [![CI](https://github.com/noktohq/nokto-agent-orchestrator/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/noktohq/nokto-agent-orchestrator/actions/workflows/ci.yml)
 
@@ -525,9 +525,7 @@ Endringer per versjon, med oppgraderingssteg, står i [CHANGELOG.md](CHANGELOG.m
 
 ## Trenger bedriften din dette?
 
-Jeg bygger AI-systemer, integrasjoner og skreddersydd programvare for bedrifter. [Edin Nokto](https://github.com/noktohq), Founder | Systems Architect & AI Engineer.
-
-**[Fortell meg hva du vil automatisere →](https://nokto.no/kontakt/?fra=github-agent-orchestrator#kontaktForm)** Svar innen én virkedag. Fast pris før oppstart.
+**[Fortell meg hva du vil automatisere →](https://nokto.no/kontakt/?fra=github-agent-orchestrator#kontaktForm)**
 
 ## Lisens
 
