@@ -303,4 +303,4 @@ Utgivelser tagges for hånd på `main`. Versjonsnummeret står i `package.json`,
    ```
 
 4. Lag GitHub-utgivelsen fra taggen, med versjonens avsnitt i `CHANGELOG.md` som tekst.
-5. Oppdater versjonen i `docs/index.html` via pull request: sidetittelen, `og:title`, `twitter:title`, lenkene til utgivelsen, lenken til `SECURITY.md` og `npm install`-kommandoen. Gjør dette etter at taggen finnes. Siden publiseres fra `main`, så lenkene og installasjonskommandoen feiler frem til da.
+5. Oppdater versjonen i `docs/index.html` og `docs/utviklere/index.html` via pull request, sammen med testtallene og begrensningene, og kjør `pnpm run check:site`. Den feiler hvis sidene nevner ulike versjoner, eller hvis en intern lenke eller en lenke til kontaktskjemaet er feil. Gjør dette etter at taggen finnes. Siden publiseres fra `main`, så lenkene og installasjonskommandoen feiler frem til da.

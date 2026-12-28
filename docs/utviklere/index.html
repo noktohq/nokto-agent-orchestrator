@@ -1,0 +1,511 @@
+<!doctype html>
+<html lang="nb">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>For utviklere | NOKTO Agent Orchestrator</title>
+    <meta
+      name="description"
+      content="Installasjon, arbeidsflyt, kommandoer, sikkerhetsmodell, teststatus og kjente begrensninger for NOKTO Agent Orchestrator v2.1.0. MIT-lisens."
+    />
+    <link rel="canonical" href="https://noktohq.github.io/nokto-agent-orchestrator/utviklere/" />
+    <meta name="theme-color" content="#060806" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="NOKTO Agent Orchestrator" />
+    <meta property="og:locale" content="nb_NO" />
+    <meta property="og:title" content="For utviklere" />
+    <meta
+      property="og:description"
+      content="Installasjon, arbeidsflyt, kommandoer, sikkerhetsmodell, teststatus og kjente begrensninger for NOKTO Agent Orchestrator v2.1.0. MIT-lisens."
+    />
+    <meta
+      property="og:url"
+      content="https://noktohq.github.io/nokto-agent-orchestrator/utviklere/"
+    />
+    <meta
+      property="og:image"
+      content="https://noktohq.github.io/nokto-agent-orchestrator/social-preview.png?v=54e6f7da"
+    />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1280" />
+    <meta property="og:image:height" content="640" />
+    <meta
+      property="og:image:alt"
+      content="La AI kode. Behold kontrollen. NOKTO Agent Orchestrator. AI-en skriver, kontrollerer og tester, og stopper til et menneske godkjenner."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="../assets/apple-touch-icon.png" />
+    <link
+      rel="preload"
+      href="../assets/fonts/inter-latin.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link rel="stylesheet" href="../assets/site.css?v=3bfbbf8b" />
+  </head>
+  <body>
+    <a class="hopp" href="#innhold">Hopp til innholdet</a>
+
+    <header class="topp">
+      <div class="wrap">
+        <a class="merke" href="../"
+          ><img src="../assets/favicon.svg" width="30" height="30" alt="" /><b>NOKTO</b>
+          <span>Agent Orchestrator</span></a
+        >
+        <nav class="meny" aria-label="Hovedmeny">
+          <a href="../#eksempel">Se eksempelet</a><a href="../#tjenester">Tjenester</a
+          ><a href="../#sikkerhet">Sikkerhet</a><a href="../#sporsmal">Spørsmål</a
+          ><a href="./" aria-current="page">For utviklere</a>
+        </nav>
+        <a
+          class="btn btn-liten"
+          href="https://nokto.no/kontakt/?tjeneste=ai-automatisering&amp;fra=nao-utviklere#kontaktForm"
+          >Be om demo<svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M5 12h14M12 5l7 7-7 7" /></svg
+        ></a>
+      </div>
+    </header>
+    <main id="innhold" class="dok">
+      <div class="dok-hero">
+        <div class="wrap">
+          <h1>For utviklere</h1>
+          <p>
+            NOKTO Agent Orchestrator kjører Claude Code, OpenAI Codex og Google Gemini i en
+            kontrollert leveranseflyt. Resultatet er en pull request. Den flettes aldri automatisk.
+          </p>
+          <div class="dok-lenker">
+            <a href="https://github.com/noktohq/nokto-agent-orchestrator">GitHub</a
+            ><a href="https://github.com/noktohq/nokto-agent-orchestrator/releases/tag/v2.1.0"
+              >Utgivelse v2.1.0</a
+            ><a href="https://github.com/noktohq/nokto-agent-orchestrator/blob/v2.1.0/README.no.md"
+              >README</a
+            ><a href="https://github.com/noktohq/nokto-agent-orchestrator/blob/v2.1.0/RUNBOOK.no.md"
+              >Driftshåndbok</a
+            ><a href="https://github.com/noktohq/nokto-agent-orchestrator/blob/v2.1.0/SECURITY.md"
+              >Sikkerhet (engelsk)</a
+            ><a
+              href="https://github.com/noktohq/nokto-agent-orchestrator/blob/v2.1.0/TESTRAPPORT.md"
+              >Testrapport</a
+            ><a href="https://github.com/noktohq/nokto-agent-orchestrator/blob/v2.1.0/CHANGELOG.md"
+              >Endringslogg (engelsk)</a
+            >
+          </div>
+        </div>
+      </div>
+
+      <section id="installasjon">
+        <div class="wrap">
+          <h2>Installasjon</h2>
+          <p>
+            Krever Node.js 20 eller nyere, Docker, et GitHub-repo og nøkler for Claude og enten
+            Codex eller Gemini. Testet på Linux. macOS og Windows: ukjent.
+          </p>
+          <pre
+            tabindex="0"
+            role="region"
+            aria-label="Installasjonskommandoer"
+          ><span class="c"># direkte fra GitHub, krever npm 11</span>
+npm install github:noktohq/nokto-agent-orchestrator#v2.1.0
+
+<span class="c"># eller fra kildekoden, med pnpm 9</span>
+git clone https://github.com/noktohq/nokto-agent-orchestrator.git
+cd nokto-agent-orchestrator
+pnpm install
+cp .env.example .env
+pnpm run build
+
+<span class="c"># sandbox-imaget, bygges fra kildekoden</span>
+docker build -t nokto-agent-sandbox:latest sandbox/
+
+<span class="c"># se hva som mangler</span>
+node --env-file=.env dist/cli.js doctor</pre>
+        </div>
+      </section>
+
+      <section id="arbeidsflyt">
+        <div class="wrap">
+          <h2>Arbeidsflyt</h2>
+          <ol class="flyt">
+            <li>
+              <div>
+                <strong>Planlegging.</strong> Claude lager en plan med lesetilgang til repoet.
+              </div>
+            </li>
+            <li>
+              <div>
+                <strong>Validering.</strong> Planen sjekkes mot tillatte stier, beskyttede filer og
+                hemmeligheter, og eventuelt mot egne kvalitetsprofiler.
+              </div>
+            </li>
+            <li>
+              <div>
+                <strong>Isolering.</strong> Oppgaven får en egen Git-worktree på grenen
+                <code>agent/&lt;id&gt;-&lt;forsøk&gt;</code>.
+              </div>
+            </li>
+            <li>
+              <div>
+                <strong>Implementering.</strong> Første leverandør i
+                <code>allowedImplementers</code> som kan skrive i sandboxen. Med Dockers
+                standardprofil er det Claude.
+              </div>
+            </li>
+            <li>
+              <div>
+                <strong>Kodegjennomgang.</strong> Diffen gjennomgås av Claude, med Gemini som
+                reserve. Implementererens egen oppsummering brukes ikke.
+              </div>
+            </li>
+            <li>
+              <div>
+                <strong>Sekundær kontroll.</strong> Codex, med Gemini som reserve, når
+                implementereren også står som gjennomgåer, eller når det er funnet noe vesentlig.
+              </div>
+            </li>
+            <li>
+              <div>
+                <strong>Verifisering.</strong> <code>testRequirements.commands</code> kjøres i
+                sandboxen gjennom en allowlist for kommandoer.
+              </div>
+            </li>
+            <li>
+              <div>
+                <strong>Korrigering.</strong> Feil går tilbake som konkrete funn. Steg 4 til 7
+                gjentas, begrenset av <code>maxRetries</code>.
+              </div>
+            </li>
+            <li>
+              <div>
+                <strong>Kontroll før push.</strong> Hver commit sjekkes på nytt mot scope og
+                hemmeligheter.
+              </div>
+            </li>
+            <li>
+              <div>
+                <strong>Pull request.</strong> Grenen pushes, og en pull request med full rapport
+                opprettes. Et menneske fletter.
+              </div>
+            </li>
+          </ol>
+        </div>
+      </section>
+
+      <section id="kommandoer">
+        <div class="wrap">
+          <h2>Kommandoer</h2>
+          <div class="tabell kommandoer" tabindex="0" role="region" aria-label="Kommandoer">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Kommando</th>
+                  <th scope="col">Hva den gjør</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row"><code>doctor</code></th>
+                  <td>Kontrollerer verktøy, leverandører, sandbox og hva som mangler</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>plan</code></th>
+                  <td>Lager en plan uten å endre noe</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>dry-run</code></th>
+                  <td>Plan, validering og worktree, uten implementering og pull request</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>run</code></th>
+                  <td>Kjører én oppgave fra kontrakt til pull request</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>run-queue</code></th>
+                  <td>
+                    Kjører flere oppgaver etter hverandre med felles kostnadstak og én pull request
+                    per oppgave
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>status</code></th>
+                  <td>Viser status for én eller alle oppgaver</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>resume</code></th>
+                  <td>Fortsetter en avbrutt oppgave fra lagret steg</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>cancel</code></th>
+                  <td>Kansellerer en oppgave</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>publish</code></th>
+                  <td>Oppretter pull request når bare det steget feilet</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>review</code></th>
+                  <td>Frittstående kodegjennomgang</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>verify</code></th>
+                  <td>Frittstående kjøring av testkommandoene</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>audit verify</code></th>
+                  <td>Kontrollerer hashkjeden i auditloggen</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>
+            AI-klienter kan bruke de fleste av dem gjennom en MCP-server med ni verktøy. Se
+            <a
+              href="https://github.com/noktohq/nokto-agent-orchestrator/blob/v2.1.0/README.no.md#mcp-server"
+              >README</a
+            >.
+          </p>
+        </div>
+      </section>
+
+      <section id="bevis">
+        <div class="wrap">
+          <h2>Påstand og bevis</h2>
+          <p>
+            Hver påstand om kontroll på forsiden har tester bak seg. De kjøres i CI på hver pull
+            request og hver push til <code>main</code>.
+          </p>
+          <div class="tabell" tabindex="0" role="region" aria-label="Påstand og bevis">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Påstand</th>
+                  <th scope="col">Tester</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Endringer utenfor området stoppes og legges til side</th>
+                  <td>
+                    <a
+                      href="https://github.com/noktohq/nokto-agent-orchestrator/blob/v2.1.0/tests/security/scope.test.ts"
+                      >scope</a
+                    >,
+                    <a
+                      href="https://github.com/noktohq/nokto-agent-orchestrator/blob/v2.1.0/tests/security/scope.git.test.ts"
+                      >scope med Git</a
+                    >,
+                    <a
+                      href="https://github.com/noktohq/nokto-agent-orchestrator/blob/v2.1.0/tests/orchestrator/quarantine.integration.test.ts"
+                      >karantene</a
+                    >
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Nøkler i koden stopper oppgaven før push</th>
+                  <td>
+                    <a
+                      href="https://github.com/noktohq/nokto-agent-orchestrator/blob/v2.1.0/tests/security/secretScan.test.ts"
+                      >hemmelighetsskanning</a
+                    >,
+                    <a
+                      href="https://github.com/noktohq/nokto-agent-orchestrator/blob/v2.1.0/tests/security/gitleaks.test.ts"
+                      >gitleaks</a
+                    >,
+                    <a
+                      href="https://github.com/noktohq/nokto-agent-orchestrator/blob/v2.1.0/tests/orchestrator/pr.integration.test.ts"
+                      >push</a
+                    >
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">En annen AI må ha kontrollert koden (standard)</th>
+                  <td>
+                    <a
+                      href="https://github.com/noktohq/nokto-agent-orchestrator/blob/v2.1.0/tests/orchestrator/secondaryReviewer.test.ts"
+                      >sekundær gjennomgang</a
+                    >,
+                    <a
+                      href="https://github.com/noktohq/nokto-agent-orchestrator/blob/v2.1.0/tests/orchestrator/readiness.test.ts"
+                      >forhåndssjekk</a
+                    >
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Testene må bestå (standard), og antall forsøk er begrenset</th>
+                  <td>
+                    <a
+                      href="https://github.com/noktohq/nokto-agent-orchestrator/blob/v2.1.0/tests/orchestrator/verifier.test.ts"
+                      >verifisering</a
+                    >,
+                    <a
+                      href="https://github.com/noktohq/nokto-agent-orchestrator/blob/v2.1.0/tests/orchestrator/pipeline.test.ts"
+                      >pipeline</a
+                    >
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Hovedversjonen er stengt for NAO</th>
+                  <td>
+                    <a
+                      href="https://github.com/noktohq/nokto-agent-orchestrator/blob/v2.1.0/tests/security/pushPolicy.test.ts"
+                      >push-policy</a
+                    >,
+                    <a
+                      href="https://github.com/noktohq/nokto-agent-orchestrator/blob/v2.1.0/tests/security/allowlist.test.ts"
+                      >allowlist</a
+                    >
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Prosjektet må kreve godkjenning fra et menneske</th>
+                  <td>
+                    <a
+                      href="https://github.com/noktohq/nokto-agent-orchestrator/blob/v2.1.0/tests/security/baseProtection.test.ts"
+                      >grenbeskyttelse</a
+                    >
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">AI-en når bare godkjente adresser</th>
+                  <td>
+                    <a
+                      href="https://github.com/noktohq/nokto-agent-orchestrator/blob/v2.1.0/tests/sandbox/egressProxy.test.ts"
+                      >egress-proxy</a
+                    >,
+                    <a
+                      href="https://github.com/noktohq/nokto-agent-orchestrator/blob/v2.1.0/tests/sandbox/docker.integration.test.ts"
+                      >Docker</a
+                    >
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Kostnadstak per oppgave og for hele køen</th>
+                  <td>
+                    <a
+                      href="https://github.com/noktohq/nokto-agent-orchestrator/blob/v2.1.0/tests/orchestrator/modelCall.test.ts"
+                      >modellkall</a
+                    >,
+                    <a
+                      href="https://github.com/noktohq/nokto-agent-orchestrator/blob/v2.1.0/tests/orchestrator/queue.test.ts"
+                      >kø</a
+                    >,
+                    <a
+                      href="https://github.com/noktohq/nokto-agent-orchestrator/blob/v2.1.0/tests/cli.test.ts"
+                      >CLI</a
+                    >
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Hvert steg og hvert AI-kall loggføres</th>
+                  <td>
+                    <a
+                      href="https://github.com/noktohq/nokto-agent-orchestrator/blob/v2.1.0/tests/audit.test.ts"
+                      >auditkjede</a
+                    >,
+                    <a
+                      href="https://github.com/noktohq/nokto-agent-orchestrator/blob/v2.1.0/tests/orchestrator/modelCall.test.ts"
+                      >modellkall</a
+                    >
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>
+            Dette er standardoppsettet. Den som kjører systemet, kan slå av fire krav: sandboxen
+            (<code>--unsafe-host</code>), godkjenningskravet på basegrenen
+            (<code>--allow-unprotected-base</code>), uavhengig gjennomgang (<code
+              >requireIndependentReview: false</code
+            >) og beståtte tester (<code>mustPass: false</code>).
+          </p>
+        </div>
+      </section>
+
+      <section id="teststatus">
+        <div class="wrap">
+          <h2>Teststatus</h2>
+          <p>
+            v2.1.0: 717 tester i 52 filer. 687 består, 0 feiler, og 30 hoppes over fordi de krever
+            ekte leverandør-CLI-er, Docker, en ekte gitleaks-binær eller betalte kall. 29 av de 30
+            er kjørt i egne suiter. Linjedekningen i <code>src/</code> er 91,44&nbsp;%.
+          </p>
+          <p>
+            Flyten fra kø til pull request er testet i den ekte Docker-sandboxen, med falske
+            modellsvar og en lokal erstatning for GitHub.
+            <strong
+              >Hele flyten er ikke kjørt med ekte modeller, og systemet er derfor ikke dokumentert
+              produksjonsklart.</strong
+            >
+          </p>
+          <p>
+            <a href="https://github.com/noktohq/nokto-agent-orchestrator/blob/v2.1.0/TESTRAPPORT.md"
+              >Testrapporten</a
+            >
+            viser kommandoer, resultater og hva som ikke er testet.
+            <a
+              href="https://github.com/noktohq/nokto-agent-orchestrator/actions/workflows/ci.yml?query=branch%3Amain"
+              >CI på main</a
+            >
+            viser siste kjøring.
+          </p>
+        </div>
+      </section>
+
+      <section id="begrensninger">
+        <div class="wrap">
+          <h2>Kjente begrensninger</h2>
+          <ul>
+            <li>
+              Bestått verifisering beviser bare det testkommandoene dekker. Gjennomganger er
+              modellvurderinger.
+            </li>
+            <li>Hemmelighetsskanningen finner bare formatene i reglene sine.</li>
+            <li>
+              Planleggeren kan lese hele repo-roten, også filer som ikke er committet, for eksempel
+              <code>.env</code>. Innholdet kan nå leverandøren.
+            </li>
+            <li>
+              Agenten kan lese leverandørnøkkelen i sandboxen, og leverandørenes API-er er tillatte
+              adresser. DNS som kanal ut er ukjent.
+            </li>
+            <li>
+              Kall til Codex og Gemini teller mot kostnadstaket bare når du oppgir pris, og da som
+              et anslag.
+            </li>
+            <li>
+              Hashkjeden i loggen er lokal. En kopi utenfor maskinen trengs for å avsløre at slutten
+              er skrevet om.
+            </li>
+            <li>
+              Testkommandoene må starte med <code>pnpm</code>, <code>npm</code>, <code>npx</code>,
+              <code>node</code>, <code>tsc</code>, <code>vitest</code>, <code>eslint</code>,
+              <code>prettier</code>, <code>python3</code> eller <code>pytest</code>.
+            </li>
+          </ul>
+          <p>
+            Hele listen står i
+            <a
+              href="https://github.com/noktohq/nokto-agent-orchestrator/blob/v2.1.0/SECURITY.md#known-limitations"
+              >SECURITY.md</a
+            >.
+          </p>
+        </div>
+      </section>
+    </main>
+    <footer class="bunn">
+      <div class="wrap">
+        <p>
+          NOKTO, org.nr. 929&nbsp;345&nbsp;029. Siden bruker ingen informasjonskapsler og ingen
+          sporing.
+        </p>
+        <ul>
+          <li><a href="../">Forsiden</a></li>
+          <li><a href="https://github.com/noktohq/nokto-agent-orchestrator">GitHub</a></li>
+          <li><a href="https://nokto.no/">nokto.no</a></li>
+          <li><a href="https://nokto.no/personvern/">Personvern</a></li>
+        </ul>
+      </div>
+    </footer>
+  </body>
+</html>

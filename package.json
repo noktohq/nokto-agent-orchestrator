@@ -26,6 +26,7 @@
     "test:coverage": "vitest run --coverage",
     "test:watch": "vitest",
     "test:counts": "tsx scripts/testCounts.ts",
+    "check:site": "tsx scripts/checkSite.ts",
     "cli": "tsx src/cli.ts",
     "mcp": "tsx src/mcp/server.ts"
   },

@@ -303,4 +303,4 @@ Releases are tagged by hand on `main`. The version number is in `package.json`, 
    ```
 
 4. Create the GitHub release from the tag, with the version's section in `CHANGELOG.md` as the text.
-5. Update the version in `docs/index.html` through a pull request: the page title, `og:title`, `twitter:title`, the release links, the `SECURITY.md` link and the `npm install` command. Do this after the tag exists. The page is published from `main`, so the links and the install command fail until then.
+5. Update the version in `docs/index.html` and `docs/utviklere/index.html` through a pull request, along with the test counts and limitations, and run `pnpm run check:site`. It fails if the pages name different versions, or if an internal link or a link to the contact form is wrong. Do this after the tag exists. The page is published from `main`, so the links and the install command fail until then.
