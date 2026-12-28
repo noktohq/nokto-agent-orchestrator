@@ -2,11 +2,15 @@
 
 # nokto-agent-orchestrator
 
+**AI som skriver kode, kan endre feil filer, lekke en hemmelighet eller godkjenne sitt eget arbeid. Systemet setter grensene: én AI skriver, en annen kontrollerer, testene må bestå, og et menneske avgjør.**
+
+[![CI](https://github.com/noktohq/nokto-agent-orchestrator/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/noktohq/nokto-agent-orchestrator/actions/workflows/ci.yml)
+
 Orkestrerer Claude Code og OpenAI Codex i en kontrollert leveranseflyt for kodeendringer via pull request.
 
 Hver oppgave planlegges, valideres, implementeres i en isolert Git-worktree, gjennomgås uavhengig og verifiseres mot oppgavens egne testkommandoer. Endringer merges aldri automatisk.
 
-Løsningen er bygget og brukt i produksjon av [Nokto](https://nokto.no). Manglende leverandører rapporteres som utilgjengelige, feilende tester stopper kjøringen når `testRequirements.mustPass` er `true` (standard), og modelloutput som ikke kan parses, behandles som feil.
+Manglende leverandører rapporteres som utilgjengelige, feilende tester stopper kjøringen når `testRequirements.mustPass` er `true` (standard), og modelloutput som ikke kan parses, behandles som feil.
 
 ## Garantier og ikke-garantier
 
@@ -518,6 +522,12 @@ Se [RUNBOOK.no.md](RUNBOOK.no.md) for:
 - utgivelser
 
 Endringer per versjon, med oppgraderingssteg, står i [CHANGELOG.md](CHANGELOG.md) (engelsk).
+
+## Trenger bedriften din dette?
+
+Jeg bygger AI-systemer, integrasjoner og skreddersydd programvare for bedrifter. [Edin Nokto](https://github.com/noktohq), Founder | Systems Architect & AI Engineer.
+
+**[Fortell meg hva du vil automatisere →](https://nokto.no/kontakt/?fra=github-agent-orchestrator#kontaktForm)** Svar innen én virkedag. Fast pris før oppstart.
 
 ## Lisens
 
