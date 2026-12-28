@@ -30,6 +30,11 @@ decisions_needed:
     brukernavnerom og mount, altså en større kjerneflate for agenten. Uten den implementerer Claude, og Codex
     gjennomgår'
 done:
+  - what: 'typescript 6.0.3 (var 5.9.3), låst til ~6.0. typescript 7 er ikke tatt: @typescript-eslint 8.77.0
+      støtter bare versjoner under 6.1'
+    at: '2026-12-28'
+    evidence: 'dist/ er identisk med bygget fra 5.9.3. På Node 22.12.0: vitest 687 bestått, 30 hoppet over; lint,
+      format:check, typecheck, check:site, test:counts, bygg og pnpm audit --prod grønne'
   - what: 'vite 8.4.6 (var 6.4.6), brukt av vitest. Konfigurasjonen er uendret'
     at: '2026-12-28'
     evidence: 'På Node 22.12.0: vitest 687 bestått, 30 hoppet over, linjedekning 91,45 %; lint, format:check,
