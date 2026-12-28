@@ -34,6 +34,10 @@ done:
       Ikke rullet ut'
     at: '2026-12-28'
     evidence: deploy/cloudrun/server.js
+  - what: 'vitest og @vitest/coverage-v8 5.1.2 (var 4.1.12). Tester, konfigurasjon og dekningskrav er uendret'
+    at: '2026-12-28'
+    evidence: 'På Node 22.12.0: vitest 687 bestått, 30 hoppet over, linjedekning 91,44 %; lint, format:check,
+      typecheck, check:site, test:counts, bygg og pnpm audit --prod grønne'
   - what: 'Avhengigheter: MCP-SDK 1.32.3, commander 15.1.0, tsx 4.23.16 og prettier 3.10.3. Ingen andre pakker er
       endret i låsefilen, og src/ er uendret'
     at: '2026-12-28'
@@ -400,7 +404,7 @@ security_findings:
     status: accepted
     ref: 'SECURITY.md: Known limitations'
     since: '2026-12-20'
-updated_at: '2026-12-28T04:49:00Z'
+updated_at: '2026-12-28T06:30:00Z'
 sources:
   - README.md
   - RUNBOOK.md
