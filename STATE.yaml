@@ -30,6 +30,14 @@ decisions_needed:
     brukernavnerom og mount, altså en større kjerneflate for agenten. Uten den implementerer Claude, og Codex
     gjennomgår'
 done:
+  - what: 'Ny nettside for bedriftskunder: docs/index.html, docs/utviklere/, docs/assets/ og docs/social-preview.png.
+      «Be om demo» går til kontaktskjemaet på nokto.no med kilden nao-<plass>. pnpm run check:site kontrollerer
+      lenker, versjon og demo-lenker, også i CI-jobben validate. Motoren er uendret'
+    at: '2026-12-28'
+    evidence: '178 nettleserkontroller i Chromium fra 320 til 1920 px uten feil (interaksjoner, tastatur, redusert
+      bevegelse, uten JavaScript, axe WCAG 2.2 AA); Lighthouse 100 i alle kategorier på mobil og desktop, målt
+      lokalt; 13 klikk på «Be om demo» gir riktig kilde og tjeneste i en lokal kopi av kontaktsiden; vitest 687
+      bestått, 30 hoppet over. Ikke kontrollert: innsending gjennom det publiserte skjemaet'
   - what: 'v2.1.0 utgitt: tag, GitHub-utgivelse, docs/index.html og docs/social-preview.png. Grønn røyktest (steg 1
       i RUNBOOK: Utgivelse) var ikke oppfylt, og utgivelsesteksten sier at hele kjeden ikke er testet med ekte
       modeller'

@@ -40,6 +40,10 @@ jobs:
       - name: Typecheck
         run: pnpm run typecheck
 
+      # The website in docs/: links, anchors, contact form links, versions and asset hashes.
+      - name: Website check
+        run: pnpm run check:site
+
       # P1-5: fails below 85 % line coverage in src/ (vitest.config.ts).
       - name: Test with coverage
         run: pnpm exec vitest run --coverage --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/vitest-main.json"
