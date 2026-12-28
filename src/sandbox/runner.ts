@@ -54,6 +54,12 @@ export interface Runner {
    */
   agentVersion?(cli: AgentCli): Promise<string | null>;
   /**
+   * Hvorfor en agent-CLI ikke kan endre filer der runneren kjører, eller null når ingenting er
+   * kjent. Sjekkes uten modellkall. Gjennomgang trenger ikke skrivetilgang og påvirkes ikke.
+   * Valgfri for testrunnere.
+   */
+  writeBlocker?(cli: AgentCli): Promise<string | null>;
+  /**
    * Kjører et kall. `verify`-kommandoer går alltid gjennom kommando-allowlisten først;
    * agent-CLI-er gjør ikke (de er ikke i den).
    */

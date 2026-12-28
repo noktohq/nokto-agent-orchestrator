@@ -543,9 +543,9 @@ tail.
   be exceeded by them.
 - **Schema support per provider is partly ukjent.** Claude 2.1.352 sends the
   schema unchanged as the input schema of a `StructuredOutput` tool
-  (verified against a local stub). Codex `--output-schema` is accepted by the
-  CLI; whether OpenAI's strict mode accepts `minItems` and the other keywords
-  is ukjent. Gemini `responseJsonSchema` with `type: ["string", "null"]` and
+  (verified against a local stub). OpenAI accepts the review schema through
+  Codex `--output-schema` (verified 2026-12-28 with real `gpt-5.3-codex`
+  calls); Codex never gets the plan schemas, which use `minItems`. Gemini `responseJsonSchema` with `type: ["string", "null"]` and
   `additionalProperties` is ukjent. The zod check applies either way, so an
   unsupported keyword can cause a provider error, not an approval.
 - **Immutability is checked on the net diff.** An intermediate commit may
@@ -585,10 +585,19 @@ tail.
 - **The agent can read the whole object store.** The shared Git directory is
   mounted read-only, so objects and refs from every branch in the local
   repository are readable, not only the base.
-- **Codex's own sandbox inside Docker is not verified.** Codex starts its
-  commands under its own Linux sandbox. Whether that works inside the
-  container (no capabilities, `no-new-privileges`) has not been tested with
-  a real model call. The container is the boundary either way.
+- **Codex cannot implement in the sandbox under Docker's default seccomp
+  profile.** Codex starts every command and file change under its own Linux
+  sandbox (bubblewrap), which needs a user namespace. The default profile
+  blocks it. Verified 2026-12-28 with codex-cli 0.179.0 on Docker 29.10.2:
+  two real calls (`gpt-5.3-codex`) ended with exit 0 and no changed file, and
+  `codex sandbox` fails with `bwrap: No permissions to create a new
+namespace`. `doctor` reports it as `sandbox.codexWriteBlocker`, and a run
+  uses the next provider in `allowedImplementers`, or stops before planning
+  when there is none. Codex still reviews: the diff is in the prompt. A seccomp
+  profile that allows user namespaces and mounts makes `codex sandbox` work with
+  the same dropped capabilities, but it widens the kernel surface the agent can
+  reach, so it is not shipped. Whether it is enough on a host with AppArmor
+  is ukjent.
 - **`git add` runs repository filters.** The orchestrator's commit runs on
   the host and applies clean filters configured in the repository's own
   config (for example Git LFS) to files the agent marks in
@@ -605,8 +614,8 @@ tail.
 - **Only HTTPS through the proxy.** The proxy tunnels `CONNECT` only, so an
   `http://` `ANTHROPIC_BASE_URL` or registry does not work in the sandbox.
   In a test where every provider host was denied, Codex also tried
-  `chatgpt.com`, `github.com` and `api.github.com`; whether it needs them
-  with an API key is ukjent.
+  `chatgpt.com`, `github.com` and `api.github.com`. With an API key it does not
+  need them: real calls succeed with the default allowlist (2026-12-28).
 - The config fingerprint is taken when a task starts. Tampering left behind
   by an earlier task in the same repository is not detected.
 - `info/attributes` and `.git/info/exclude` are not fingerprinted. Attributes

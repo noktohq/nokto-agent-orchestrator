@@ -15,7 +15,7 @@ import {
   WorktreeError,
   type WorktreeHandle,
 } from './worktree.js';
-import { implementTask } from './implementer.js';
+import { assertImplementerUsable, implementTask } from './implementer.js';
 import { commitImplementation } from './commit.js';
 import { reviewCode, reviewHasBlockers } from './reviewer.js';
 import { needsSecondaryReview, secondaryReviewCode } from './secondaryReviewer.js';
@@ -583,6 +583,7 @@ async function executeTask(
       planValidation = stored.validation;
       audit.record('plan_reused_on_resume', contract.id, {});
     } else {
+      if (!dryRun) await assertImplementerUsable(ctx, contract);
       session.setPhase('planning');
       plan = await retryStep(ctx, 'plan', () => planTask(ctx, contract));
       audit.record('plan_created', contract.id, {

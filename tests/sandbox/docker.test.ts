@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildContainerArgv,
+  codexWriteBlocker,
   containerEnv,
   CONTAINER_HOME,
   DEFAULT_ALLOW_HOSTS,
@@ -163,5 +164,24 @@ describe('sanert git-konfig', () => {
 
   it('feiler lukket uten repositoryformatversion', () => {
     expect(() => buildSanitizedConfig(parseConfigList('core.bare\nfalse\0'))).toThrow();
+  });
+});
+
+describe('codexWriteBlocker', () => {
+  const bwrap =
+    'bwrap: No permissions to create a new namespace, likely because the kernel does not allow non-privileged user namespaces.';
+
+  it('gjenkjenner at bubblewrap ikke starter, også med andre linjer i stderr', () => {
+    const out = codexWriteBlocker({ ok: false, stderr: `(node:7) Warning: x\n${bwrap}\n` });
+    expect(out).toMatch(/kan ikke endre filer/);
+    expect(out).toContain('No permissions to create a new namespace');
+    expect(out).not.toContain('Warning');
+  });
+
+  it('en vellykket probe eller en ukjent feil blokkerer ikke Codex', () => {
+    expect(codexWriteBlocker({ ok: true, stderr: bwrap })).toBeNull();
+    expect(
+      codexWriteBlocker({ ok: false, stderr: "error: unrecognized subcommand 'sandbox'" })
+    ).toBeNull();
   });
 });

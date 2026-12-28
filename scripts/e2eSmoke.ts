@@ -86,7 +86,9 @@ export function smokeContract(opts: Pick<E2eSmokeOptions, 'runId' | 'baseBranch'
       maxRetries: 0,
       timeoutMinutes: 15,
       maxCostUsd: opts.maxCostUsd,
-      allowedImplementers: ['codex'],
+      // Codex kan ikke skrive under Dockers standard seccomp-profil. Da implementerer Claude,
+      // og Codex gir den uavhengige gjennomgangen, så begge kalles uansett.
+      allowedImplementers: ['codex', 'claude'],
       reviewers: ['claude'],
       secondaryReviewers: ['codex'],
       requireIndependentReview: true,

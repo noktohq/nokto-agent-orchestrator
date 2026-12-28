@@ -5,12 +5,12 @@ project: nokto-agent-orchestrator — agentisk kodeleveranse via PR
 repo: noktohq/nokto-agent-orchestrator
 state: active
 phase: v1 i bruk; P0 og P1-1 til P1-7 flettet til main etter revisjon desember 2026
-now: 'v2.0.0 er utgitt (tag på 7607287). Eier besluttet å utgi uten E2E-røyktesten, så versjonen er ikke kjørt
-  ende til ende med ekte modellkall. Røyktesten er satt på vent'
+now: 'v2.0.0 er utgitt (tag på 7607287). Delvis E2E-test med ekte Codex-kall 2026-12-28 fant at Codex, som er
+  standard implementerer, ikke kan endre filer i Docker-sandboxen. Rettelse for v2.0.1 ligger på arbeidsgrenen.
+  Hele kjeden til PR med ekte Claude er ikke kjørt'
 next:
-  - 'Verifiser med ekte modellkall: strukturert output med skjemaene (Codex --output-schema i OpenAI strict,
-    blant annet minItems; Gemini responseJsonSchema med type-lister og additionalProperties), Codex sin egen
-    Linux-sandbox inne i containeren, og om Codex trenger chatgpt.com med API-nøkkel'
+  - 'Verifiser med ekte modellkall: Claude (plan, planvalidering, implementering, gjennomgang) og Gemini
+    responseJsonSchema med type-lister og additionalProperties. Codex er verifisert som sekundær kontroll'
   - 'Verifiser DNS fra containeren på internt Docker-nett som mulig eksfiltreringskanal (ukjent; testverten
     har ingen ekstern DNS)'
   - 'Verifiser med ekte Claude-kall om CLI-en skriver resultatet med kostnad etter SIGTERM (ukjent). Gjør den
@@ -25,8 +25,18 @@ waiting:
     Preflight stopper run/resume mot main til dette er gjort; verifiser med doctor --base-branch main.
     Sjekket 2026-12-27: ingen rulesets, og main har ingen klassisk grenbeskyttelse'
 blockers: []
-decisions_needed: []
+decisions_needed:
+  - 'Skal Codex kunne implementere i Docker-sandboxen? Det krever en egen seccomp-profil som tillater
+    brukernavnerom og mount, altså en større kjerneflate for agenten. Uten den implementerer Claude, og Codex
+    gjennomgår'
 done:
+  - what: 'Codex som ikke kan skrive i sandboxen, oppdages uten modellkall (doctor: sandbox.codexWriteBlocker),
+      neste i allowedImplementers brukes, og run stopper før betalt planlegging når ingen kan brukes. Nytt
+      OG-bilde for v2.0.0 i docs/social-preview.png'
+    at: '2026-12-28'
+    evidence: 'Ikke flettet. vitest 49 filer, 635 bestått, 28 hoppet over; linjedekning 90,93 % i src/; 41
+      sandbox-tester mot Docker 29.10.2; 11 CLI-kontrakttester; 21 gitleaks-tester. Mot v2.0.0 ga to ekte
+      Codex-implementeringer exit 0 uten endret fil, og fem ekte Codex-gjennomganger ga riktig utfall'
   - what: 'v2.0.0 utgitt: CHANGELOG.md, tag, GitHub-utgivelse og docs/index.html. Installasjon fra GitHub med
       npm krever npm 11 (feil i npm 10, også for v1.0.0)'
     at: '2026-12-27'

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OrchestratorConfig } from '../../src/config.js';
+import { ProviderUnavailableError } from '../../src/providers/provider.js';
 import type { TaskContract } from '../../src/types.js';
 
 vi.mock('../../src/orchestrator/planner.js', () => ({ planTask: vi.fn() }));
@@ -15,7 +16,10 @@ vi.mock('../../src/orchestrator/worktree.js', async (importOriginal) => ({
   attachWorktree: vi.fn(),
   worktreeHead: vi.fn(),
 }));
-vi.mock('../../src/orchestrator/implementer.js', () => ({ implementTask: vi.fn() }));
+vi.mock('../../src/orchestrator/implementer.js', () => ({
+  assertImplementerUsable: vi.fn(),
+  implementTask: vi.fn(),
+}));
 vi.mock('../../src/orchestrator/reviewer.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/orchestrator/reviewer.js')>()),
   reviewCode: vi.fn(),
@@ -58,7 +62,8 @@ const { planTask } = await import('../../src/orchestrator/planner.js');
 const { validatePlan } = await import('../../src/orchestrator/validator.js');
 const { createWorktree, removeWorktree, deleteLocalBranch } =
   await import('../../src/orchestrator/worktree.js');
-const { implementTask } = await import('../../src/orchestrator/implementer.js');
+const { assertImplementerUsable, implementTask } =
+  await import('../../src/orchestrator/implementer.js');
 const { reviewCode } = await import('../../src/orchestrator/reviewer.js');
 const { needsSecondaryReview, secondaryReviewCode } =
   await import('../../src/orchestrator/secondaryReviewer.js');
@@ -329,6 +334,18 @@ describe('runTask (pipeline, med mockede agent-leverandører)', () => {
       const events = new AuditLog(config.auditDir, 'pipeline-test').readAll();
       expect(events.map((e) => e.type)).toEqual(['base_protection_failed']);
       expect(events[0]?.['reason']).toMatch(/Force-push/);
+    });
+
+    it('ingen brukbar implementerer stopper kjøringen før den betalte planleggingen', async () => {
+      vi.mocked(assertImplementerUsable).mockRejectedValueOnce(
+        new ProviderUnavailableError('codex: bwrap: No permissions')
+      );
+      const state = await runTask({ config, store: new TaskStore(config.stateDir) }, contract());
+      expect(state.phase).toBe('failed');
+      expect(state.failure).toMatchObject({ kind: 'provider_unavailable' });
+      expect(state.failure?.reason).toContain('bwrap');
+      expect(planTask).not.toHaveBeenCalled();
+      expect(createWorktree).not.toHaveBeenCalled();
     });
 
     it('vellykket sjekk auditeres med kildene', async () => {

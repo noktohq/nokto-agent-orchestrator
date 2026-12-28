@@ -16,7 +16,7 @@ vi.mock('../../src/providers/registry.js', async (importOriginal) => ({
   getProvider: (name: 'claude' | 'codex') => ({ name, canWrite: true, run: runs[name] }),
 }));
 
-const { implementTask, NoImplementerAvailableError } =
+const { assertImplementerUsable, implementTask, NoImplementerAvailableError } =
   await import('../../src/orchestrator/implementer.js');
 const { emptyResponse, ProviderUnavailableError } = await import('../../src/providers/provider.js');
 
@@ -47,11 +47,14 @@ function contract(allowedImplementers: TaskContract['constraints']['allowedImple
   } satisfies TaskContract;
 }
 
-function runner(agents: Array<'claude' | 'codex'>): Runner {
+function runner(agents: Array<'claude' | 'codex'>, codexBlocked?: string): Runner {
   return {
     kind: 'docker',
     agentBin: (cli) => cli,
     availableAgents: () => Promise.resolve(new Set(agents)),
+    ...(codexBlocked !== undefined
+      ? { writeBlocker: (cli) => Promise.resolve(cli === 'codex' ? codexBlocked : null) }
+      : {}),
     exec: () => Promise.reject(new Error('ikke brukt')),
     close: () => Promise.resolve(),
   };
@@ -147,6 +150,44 @@ describe('implementTask', () => {
     expect(err).toBeInstanceOf(NoImplementerAvailableError);
     expect(err).toBeInstanceOf(ProviderUnavailableError);
     expect((err as Error).message).toMatch(/sandbox-imaget/);
+  });
+
+  it('Codex som ikke kan skrive i sandboxen, hoppes over uten modellkall og auditeres', async () => {
+    runs.claude?.mockResolvedValue(emptyResponse('claude', { ok: true }));
+    const audit = { record: vi.fn() };
+    const out = await implementTask(
+      {
+        config: fakeConfig(),
+        runner: runner(['claude', 'codex'], 'bwrap: No permissions'),
+        taskId: 't',
+        audit: audit as never,
+      },
+      contract(['codex', 'claude']),
+      plan,
+      '/wt'
+    );
+    expect(out.implementer).toBe('claude');
+    expect(runs.codex).not.toHaveBeenCalled();
+    expect(audit.record).toHaveBeenCalledWith('implementer_unavailable', 't', {
+      implementer: 'codex',
+      reason: 'bwrap: No permissions',
+    });
+  });
+
+  it('assertImplementerUsable stopper med årsaken når bare en blokkert Codex er tillatt', async () => {
+    const ctx = {
+      config: fakeConfig(),
+      runner: runner(['claude', 'codex'], 'bwrap: No permissions'),
+      taskId: 't',
+    };
+    const err = await assertImplementerUsable(ctx, contract(['codex'])).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(NoImplementerAvailableError);
+    expect((err as Error).message).toMatch(/codex: bwrap: No permissions/);
+    await expect(
+      assertImplementerUsable(ctx, contract(['codex', 'claude']))
+    ).resolves.toBeUndefined();
+    expect(runs.codex).not.toHaveBeenCalled();
+    expect(runs.claude).not.toHaveBeenCalled();
   });
 
   it('krever en runner', async () => {

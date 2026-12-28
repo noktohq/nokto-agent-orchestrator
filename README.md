@@ -396,7 +396,7 @@ Run the complete validation chain:
 pnpm run lint && pnpm run format:check && pnpm run typecheck && pnpm run test && pnpm run build
 ```
 
-The suite has 657 tests in 49 files: 630 pass and 27 are skipped because they need real provider binaries, Docker, a real gitleaks binary or paid calls.
+The suite has 663 tests in 49 files: 635 pass and 28 are skipped because they need real provider binaries, Docker, a real gitleaks binary or paid calls.
 
 The worktree-isolation and verification tests use real Git repositories in temporary directories, not mocks.
 
@@ -440,10 +440,10 @@ Directly observed by running the commands below against this repository:
 | `pnpm run lint`                                                         | Clean (ESLint)                                            |
 | `pnpm run format:check`                                                 | Clean (Prettier)                                          |
 | `pnpm run typecheck`                                                    | Clean (`tsc --noEmit`)                                    |
-| `pnpm run test`                                                         | 630 passed, 27 skipped (49 test files)                    |
-| `pnpm run test:coverage`                                                | 91.14 % line coverage in `src/` (requirement: 85 %)       |
+| `pnpm run test`                                                         | 635 passed, 28 skipped (49 test files)                    |
+| `pnpm run test:coverage`                                                | 90.93 % line coverage in `src/` (requirement: 85 %)       |
 | CLI contract test (claude 2.1.352, codex 0.179.0)                       | 11 passed                                                 |
-| Sandbox tests with Docker 29.9.3                                        | 38 passed (6 files, 11 against real Docker)               |
+| Sandbox tests with Docker 29.10.2                                        | 41 passed (6 files, 12 against real Docker)               |
 | gitleaks tests against gitleaks 8.28.0                                  | 21 passed                                                 |
 | OTLP export to OpenTelemetry Collector contrib 0.167.0 (manual, Docker) | Log records and spans received under one trace id         |
 | `pnpm run build`                                                        | Succeeds                                                  |
@@ -490,7 +490,7 @@ AGENT_ORCH_REPO_ROOT=. pnpm run cli -- doctor
 Each provider is reported independently and the orchestrator only uses what `doctor` finds. To run the example task with only some providers available:
 
 - Claude plans and validates, so `run` needs the sandbox image with `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` set. Without Docker, `--unsafe-host` runs everything on the host instead, with the CLIs installed and authenticated there.
-- The default implementer is Codex (`CODEX_API_KEY` or `OPENAI_API_KEY`). With only Claude, set `allowedImplementers: [claude]`. Claude then also reviews its own change, so an independent secondary review is required: `codex` in the image or `GEMINI_API_KEY`. Without one, the task stops before verification (`requireIndependentReview`).
+- The default implementer is Codex (`CODEX_API_KEY` or `OPENAI_API_KEY`). In the sandbox Codex cannot change files under Docker's default seccomp profile (`doctor` shows `sandbox.codexWriteBlocker`), so a run with only Codex allowed stops before planning. Set `allowedImplementers: [codex, claude]` or `[claude]`. Claude then also reviews its own change, so an independent secondary review is required: `codex` in the image or `GEMINI_API_KEY`. Without one, the task stops before verification (`requireIndependentReview`).
 - `run` needs `GITHUB_TOKEN` to verify the base-branch protection. Without a token, `run` stops before planning. With `--allow-unprotected-base`, the run continues, pull-request creation is skipped (never simulated), and the run ends in phase `completed` instead of `pr_created`.
 
 ```bash

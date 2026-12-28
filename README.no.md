@@ -394,7 +394,7 @@ Kjør hele kontrollkjeden samlet:
 pnpm run lint && pnpm run format:check && pnpm run typecheck && pnpm run test && pnpm run build
 ```
 
-Testsuiten har 657 tester i 49 filer: 630 består, og 27 hoppes over fordi de krever ekte leverandør-binærfiler, Docker, en ekte gitleaks-binær eller betalte kall.
+Testsuiten har 663 tester i 49 filer: 635 består, og 28 hoppes over fordi de krever ekte leverandør-binærfiler, Docker, en ekte gitleaks-binær eller betalte kall.
 
 Testene for worktree-isolasjon og verifisering bruker ekte Git-repositorier i midlertidige kataloger, ikke mocks.
 
@@ -438,10 +438,10 @@ Observert direkte ved å kjøre kommandoene mot dette repoet:
 | `pnpm run lint`                                                            | Ren (ESLint)                                             |
 | `pnpm run format:check`                                                    | Ren (Prettier)                                           |
 | `pnpm run typecheck`                                                       | Ren (`tsc --noEmit`)                                     |
-| `pnpm run test`                                                            | 630 bestått, 27 hoppet over (49 testfiler)               |
-| `pnpm run test:coverage`                                                   | 91,14 % linjedekning i `src/` (krav: 85 %)               |
+| `pnpm run test`                                                            | 635 bestått, 28 hoppet over (49 testfiler)               |
+| `pnpm run test:coverage`                                                   | 90,93 % linjedekning i `src/` (krav: 85 %)               |
 | CLI-kontrakttest (claude 2.1.352, codex 0.179.0)                           | 11 bestått                                               |
-| Sandbox-tester med Docker 29.9.3                                           | 38 bestått (6 filer, 11 mot ekte Docker)                 |
+| Sandbox-tester med Docker 29.10.2                                           | 41 bestått (6 filer, 12 mot ekte Docker)                 |
 | gitleaks-tester mot gitleaks 8.28.0                                        | 21 bestått                                               |
 | OTLP-eksport til OpenTelemetry Collector contrib 0.167.0 (manuelt, Docker) | Loggposter og spans mottatt under én trace-ID            |
 | `pnpm run build`                                                           | Fullfører                                                |

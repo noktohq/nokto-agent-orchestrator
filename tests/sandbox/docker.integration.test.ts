@@ -313,6 +313,21 @@ describe.skipIf(!enabled)('Docker-sandbox mot ekte Docker (NOKTO_SANDBOX_DOCKER=
     expect(blocked.commands[0]?.stderrTail).toMatch(/S4/);
   }, 60_000);
 
+  it('writeBlocker for Codex stemmer med om Codex sin egen sandbox kan skrive i worktreet', async (t) => {
+    if ((await sandbox.agentVersion('codex')) === null) return t.skip();
+    const target = resolve(wt, 'fra-codex-sandbox.txt');
+    const res = await sandbox.exec({
+      purpose: 'agent',
+      argv: ['codex', 'sandbox', '-c', 'sandbox_mode="workspace-write"', '--', 'touch', target],
+      cwd: wt,
+      timeoutMs: 60_000,
+    });
+    const wrote = existsSync(target);
+    rmSync(target, { force: true });
+    expect((await sandbox.writeBlocker('codex')) === null, res.stderr).toBe(wrote);
+    expect(await sandbox.writeBlocker('claude')).toBeNull();
+  }, 90_000);
+
   it('timeout fjerner containeren', async () => {
     const res = await sandbox.exec({
       purpose: 'agent',
