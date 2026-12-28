@@ -30,6 +30,12 @@ decisions_needed:
     brukernavnerom og mount, altså en større kjerneflate for agenten. Uten den implementerer Claude, og Codex
     gjennomgår'
 done:
+  - what: 'Nettsiden spisset: heroen fyller skjermen og viser kode som faller gjennom kontrollene og stopper til den
+      besøkende trykker «Godkjenn»; kortere tekster, regnestykke med glidere og egen flate for integrasjoner.
+      Manglende mellomrom rundt «AI-en» er rettet, og check:site stopper samme feil'
+    at: '2026-12-28'
+    evidence: '193 nettleserkontroller i Chromium fra 320 til 1920 px uten feil; heroen målt på 16 skjermstørrelser;
+      lint, format:check, typecheck og check:site grønne; vitest 687 bestått, 30 hoppet over'
   - what: 'Ny nettside for bedriftskunder: docs/index.html, docs/utviklere/, docs/assets/ og docs/social-preview.png.
       «Be om demo» går til kontaktskjemaet på nokto.no med kilden nao-<plass>. pnpm run check:site kontrollerer
       lenker, versjon og demo-lenker, også i CI-jobben validate. Motoren er uendret'

@@ -40,7 +40,7 @@
       type="font/woff2"
       crossorigin
     />
-    <link rel="stylesheet" href="./assets/site.css?v=3bfbbf8b" />
+    <link rel="stylesheet" href="./assets/site.css?v=b99c21d7" />
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
@@ -99,56 +99,48 @@
       </div>
     </header>
     <main id="innhold">
-      <section class="hero">
-        <div class="wrap">
-          <div>
+      <section class="hero" data-port>
+        <canvas class="strom" aria-hidden="true"></canvas>
+        <div class="wrap hero-topp">
+          <div class="hero-tekst">
             <h1>
               <span>La AI kode.</span> <span>Behold <em class="script">kontrollen</em>.</span>
             </h1>
             <p class="ingress">
-              AI skriver, kontrollerer og tester koden. Et menneske hos dere godkjenner før den tas
-              i bruk.
+              AI skriver, kontrollerer og tester koden. Ingenting tas i bruk før et menneske hos
+              dere sier ja.
             </p>
             <div class="handling">
               <a
                 class="btn"
                 href="https://nokto.no/kontakt/?tjeneste=ai-automatisering&amp;fra=nao-hero#kontaktForm"
                 >Be om demo<svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M5 12h14M12 5l7 7-7 7" /></svg></a
-              ><a href="#eksempel">Se hvor <span class="hel">AI-en</span> stopper</a>
+                  <path d="M5 12h14M12 5l7 7-7 7" /></svg
+              ></a>
+              <p class="vilkar">Svar innen én virkedag. <br />Fast pris før oppstart.</p>
             </div>
-            <p class="vilkar">Svar innen én virkedag. Fast pris avtales før oppstart.</p>
           </div>
-          <figure>
-            <div class="lop">
-              <p class="lop-tittel">
-                <span class="lop-etikett">Oppgave</span>Vis leveringstid i ordrebekreftelsen
-              </p>
-              <ul class="steg">
-                <li>
-                  <span class="prikk" aria-hidden="true"
-                    ><svg class="hake" viewBox="0 0 24 24">
-                      <path d="M5 12.5l4.5 4.5L19 7.5" /></svg></span
-                  ><strong>Skrevet av AI</strong>
-                </li>
-                <li>
-                  <span class="prikk" aria-hidden="true"
-                    ><svg class="hake" viewBox="0 0 24 24">
-                      <path d="M5 12.5l4.5 4.5L19 7.5" /></svg></span
-                  ><strong>Kontrollert av en annen AI</strong>
-                </li>
-                <li>
-                  <span class="prikk" aria-hidden="true"
-                    ><svg class="hake" viewBox="0 0 24 24">
-                      <path d="M5 12.5l4.5 4.5L19 7.5" /></svg></span
-                  ><strong>Testene er bestått</strong>
-                </li>
-              </ul>
-              <p class="stopplinje">Her stopper <span class="hel">AI-en</span></p>
-              <div class="dere"><p class="dere-status">Venter på godkjenning fra dere</p></div>
+          <ol class="porter" aria-label="Slik går en endring gjennom systemet">
+            <li><span>AI skriver innenfor deres grenser</span></li>
+            <li><span>En annen AI kontrollerer</span></li>
+            <li><span>Testene må bestå</span></li>
+          </ol>
+        </div>
+        <div class="linje" aria-hidden="true"></div>
+        <div class="wrap port">
+          <div>
+            <div class="port-valg">
+              <div>
+                <p class="port-tittel">Her stopper <span class="hel">AI-en</span>.</p>
+                <p class="port-status" role="status">Et menneske bestemmer.</p>
+              </div>
+              <button type="button" class="btn btn-ramme" data-slipp hidden>Godkjenn</button>
             </div>
-            <figcaption>Illustrasjon</figcaption>
-          </figure>
+            <p class="port-merknad">
+              Simulert. Lyse streker er kode. Røde er endringer <span class="hel">AI-en</span> ikke
+              har lov til å gjøre.
+            </p>
+          </div>
         </div>
       </section>
 
@@ -159,26 +151,16 @@
           </div>
           <ul class="mot">
             <li>
-              <p class="risiko">
-                <span class="hel">AI-en</span> kan endre noe den ikke skulle røre.
-              </p>
-              <p class="svar">
-                Dere bestemmer hvilke deler av systemet den får endre. Alt utenfor blir stoppet.
-              </p>
+              <p class="risiko">Den endrer noe den ikke skulle røre.</p>
+              <p class="svar">Dere bestemmer hva den får endre. Alt annet blir stoppet.</p>
             </li>
             <li>
-              <p class="risiko">Koden kan se ferdig ut uten å virke.</p>
-              <p class="svar">
-                En annen AI kontrollerer koden, og testene dere har valgt, må bestå.
-              </p>
+              <p class="risiko">Koden ser ferdig ut, men virker ikke.</p>
+              <p class="svar">En annen AI kontrollerer den. Testene deres må bestå.</p>
             </li>
             <li>
-              <p class="risiko">
-                Ingen vet hva <span class="hel">AI-en</span> gjorde, eller hva det kostet.
-              </p>
-              <p class="svar">
-                Hvert steg og hvert AI-kall loggføres, med kostnaden leverandøren oppgir.
-              </p>
+              <p class="risiko">Ingen vet hva den gjorde.</p>
+              <p class="svar">Hvert steg og hvert AI-kall står i loggen.</p>
             </li>
           </ul>
         </div>
@@ -188,28 +170,30 @@
         <div class="wrap">
           <div class="innledning">
             <span class="simulert">Simulert eksempel</span>
-            <h2>Se hvor <span class="hel">AI-en</span> <em class="script">stopper</em>.</h2>
+            <h2>Velg hva som går <em class="script">galt</em>.</h2>
             <p>
-              Velg hva som skjer underveis. Kontrollpunktene er de samme som i systemet. Oppgaven og
-              svarene er laget for eksempelet, og ingen AI kjøres på denne siden.
+              Kontrollpunktene er de samme som i systemet. Oppgaven og svarene er oppdiktet, og
+              ingen AI kjøres på denne siden.
             </p>
           </div>
           <div class="demo" data-demo>
             <div>
               <fieldset class="valg" data-valg hidden>
-                <legend>Hva skjer underveis?</legend>
+                <legend>Hva skjer?</legend>
                 <label
-                  ><input type="radio" name="lop" value="bra" checked />Alt går som planlagt</label
-                >
-                <label
-                  ><input type="radio" name="lop" value="utenfor" /><span class="hel">AI-en</span>
-                  endrer noe den ikke har lov til</label
+                  ><input type="radio" name="lop" value="utenfor" checked /><span
+                    ><span class="hel">AI-en</span> endrer noe den ikke har lov til</span
+                  ></label
                 >
                 <label
                   ><input type="radio" name="lop" value="passord" />En hemmelig nøkkel havner i
                   koden</label
                 >
                 <label><input type="radio" name="lop" value="feil" />En test feiler</label>
+                <label
+                  ><input type="radio" name="lop" value="bra" />Ingenting. Alt går som
+                  planlagt</label
+                >
               </fieldset>
               <p class="demo-merknad">I drift godkjenner dere i GitHub, der koden deres ligger.</p>
             </div>
@@ -279,7 +263,9 @@
                   </div>
                 </li>
               </ol>
-              <p class="stopplinje">Her stopper <span class="hel">AI-en</span></p>
+              <p class="stopplinje">
+                <span>Her stopper <span class="hel">AI-en</span></span>
+              </p>
               <div class="dere">
                 <div role="status">
                   <p class="dere-status">Et menneske hos dere bestemmer.</p>
@@ -298,7 +284,7 @@
             </div>
           </div>
           <div class="etter">
-            <p>Se hvordan det blir med deres egne regler og oppgaver.</p>
+            <p>Se det med deres egne regler.</p>
             <a
               class="btn"
               href="https://nokto.no/kontakt/?tjeneste=ai-automatisering&amp;fra=nao-eksempel#kontaktForm"
@@ -310,115 +296,87 @@
       </section>
 
       <section id="verdi">
-        <div class="wrap verdi">
-          <div>
-            <h2>Hva koster <em class="script">rutinearbeidet</em> dere i dag?</h2>
-            <ul class="gevinst">
-              <li>
-                <h3>Flere oppgaver på rad</h3>
-                <p>
-                  Legg oppgavene i kø. NAO tar dem etter hverandre, og dere får ett forslag per
-                  oppgave.
-                </p>
-              </li>
-              <li>
-                <h3>Et ferdig beslutningsgrunnlag</h3>
-                <p>
-                  Hvert forslag kommer med plan, funn fra kontrollen og testresultater. Den som
-                  godkjenner, begynner ikke på null.
-                </p>
-              </li>
-              <li>
-                <h3>Et tak på AI-kostnaden</h3>
-                <p>
-                  Dere setter en grense per oppgave og for hele køen. Når den er nådd, startes ingen
-                  nye AI-kall.
-                </p>
-              </li>
-            </ul>
-          </div>
+        <div class="wrap">
+          <h2>Hva koster <em class="script">rutinearbeidet</em> dere?</h2>
           <div class="regn" data-regn hidden>
-            <h3>Regn med deres egne tall</h3>
-            <div class="felt">
-              <label for="r-antall">Utviklere</label
-              ><input
-                id="r-antall"
-                type="number"
-                inputmode="numeric"
-                min="1"
-                max="1000"
-                step="1"
-                value="3"
-                required
-              />
-            </div>
-            <div class="felt">
-              <label for="r-timer">Timer med rutinearbeid per utvikler i uka</label
-              ><input
-                id="r-timer"
-                type="number"
-                inputmode="decimal"
-                min="0.5"
-                max="60"
-                step="0.5"
-                value="5"
-                required
-              />
-            </div>
-            <div class="felt">
-              <label for="r-kost">Kostnad per time i kroner</label
-              ><input
-                id="r-kost"
-                type="number"
-                inputmode="numeric"
-                min="1"
-                max="10000"
-                step="1"
-                value="900"
-                required
-              />
-            </div>
-            <output for="r-antall r-timer r-kost"
-              >Rutinearbeidet koster dere i dag<span class="sum">621 000 kr i året</span></output
-            >
-            <p class="liten">
-              <span data-time></span> Tallene i feltene er eksempler. Regnet med 46 arbeidsuker.
+            <p class="sum" aria-hidden="true">
+              <span class="sum-tall">621 000</span> <span class="sum-enhet">kr i året</span>
             </p>
-            <p class="liten">
-              Hvor mye NAO kan ta over, avhenger av oppgavene og kan ikke loves på forhånd. AI-bruk
-              og tiden dere bruker på å godkjenne, kommer i tillegg.
-            </p>
-            <a
-              class="btn"
-              href="https://nokto.no/kontakt/?tjeneste=ai-automatisering&amp;fra=nao-kalkulator#kontaktForm"
-              >Be om demo<svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M5 12h14M12 5l7 7-7 7" /></svg
-            ></a>
+            <output class="sr" for="r-antall r-timer r-kost"></output>
+            <div class="felter">
+              <div class="felt">
+                <label for="r-antall">Utviklere</label><b data-visning></b
+                ><input id="r-antall" type="range" min="1" max="100" step="1" value="3" />
+              </div>
+              <div class="felt">
+                <label for="r-timer">Timer rutinearbeid hver i uka</label><b data-visning></b
+                ><input id="r-timer" type="range" min="1" max="30" step="1" value="5" />
+              </div>
+              <div class="felt">
+                <label for="r-kost">Kroner per time</label><b data-visning></b
+                ><input id="r-kost" type="range" min="300" max="2500" step="50" value="900" />
+              </div>
+            </div>
+            <div class="regn-bunn">
+              <p>
+                Dra i tallene til de stemmer for dere. Startverdiene er eksempler, regnet med 46
+                uker. Hvor mye NAO kan ta over, avhenger av oppgavene og kan ikke loves på forhånd.
+                AI-bruk og tid til godkjenning kommer i tillegg.
+              </p>
+              <a
+                class="btn"
+                href="https://nokto.no/kontakt/?tjeneste=ai-automatisering&amp;fra=nao-kalkulator#kontaktForm"
+                >Be om demo<svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M5 12h14M12 5l7 7-7 7" /></svg
+              ></a>
+            </div>
           </div>
+          <ul class="gevinst">
+            <li>
+              <h3>Flere oppgaver på rad</h3>
+              <p>Legg dem i kø. Dere får ett forslag per oppgave.</p>
+            </li>
+            <li>
+              <h3>Klart til å avgjøre</h3>
+              <p>Hvert forslag kommer med plan, funn og testresultater.</p>
+            </li>
+            <li>
+              <h3>Tak på AI-kostnaden</h3>
+              <p>Når grensen dere har satt er nådd, startes ingen nye AI-kall.</p>
+            </li>
+          </ul>
         </div>
       </section>
 
-      <section class="raised" id="tjenester">
+      <section class="fastlonn" id="tjenester">
         <div class="wrap">
-          <div class="fastlonn">
-            <span class="kode" aria-hidden="true">&lt;/&gt;</span>
-            <h2>
-              Den dyreste integrasjonen i bedriften din har kanskje
-              <em class="script">fastlønn</em>.
-            </h2>
-            <p>Et menneske som kopierer data mellom to systemer dere allerede betaler for.</p>
-            <p class="lofte">Jeg bygger koblingen som mangler.</p>
+          <h2>
+            Den dyreste integrasjonen i bedriften din har kanskje <em class="script">fastlønn</em>.
+          </h2>
+          <div class="fastlonn-under">
+            <div>
+              <p>Et menneske som kopierer data mellom to systemer dere allerede betaler for.</p>
+              <p class="lofte">Jeg bygger koblingen som mangler.</p>
+            </div>
             <a
-              class="btn"
+              class="btn btn-mork"
               href="https://nokto.no/kontakt/?tjeneste=integrasjoner&amp;fra=nao-integrasjon#kontaktForm"
               >Be om demo<svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M5 12h14M12 5l7 7-7 7" /></svg
             ></a>
           </div>
+          <div class="kobling" aria-hidden="true">
+            <span>Nettbutikk</span><i></i><b>&lt;/&gt;</b><i></i><span>Regnskap</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="raised">
+        <div class="wrap">
           <ul class="tjenester">
             <li>
               <h3>Implementering</h3>
-              <p>NAO settes opp hos dere og tilpasses reglene deres.</p>
+              <p>NAO settes opp hos dere, etter deres regler.</p>
               <ul>
                 <li>Oppsett på maskinen dere velger</li>
                 <li>Hva <span class="hel">AI-en</span> får endre, og hva som er stengt</li>
@@ -436,7 +394,7 @@
             </li>
             <li>
               <h3>Løpende oppfølging</h3>
-              <p>Drift og videreutvikling avtales for seg, når dere trenger det.</p>
+              <p>Avtales for seg, når dere trenger det.</p>
               <ul>
                 <li>Nye versjoner</li>
                 <li>Justering av regler og kostnadsgrenser</li>
@@ -457,7 +415,7 @@
             <h2>Dette slipper <em class="script">ikke</em> gjennom.</h2>
             <p>
               Grensene ligger i programmet, ikke i en instruks til <span class="hel">AI-en</span>.
-              De gjelder uansett hva <span class="hel">AI-en</span> svarer, og de er på fra start.
+              De er på fra start.
             </p>
           </div>
           <ul class="stopper">
@@ -466,72 +424,57 @@
                 <circle cx="12" cy="12" r="9.5" />
                 <path d="M7.5 12h9" />
               </svg>
-              <div>
-                <h3>Endringer utenfor området</h3>
-                <p>
-                  Rører <span class="hel">AI-en</span> noe dere ikke har åpnet, stopper oppgaven.
-                  Forsøket legges til side som bevis.
-                </p>
-              </div>
+              <h3>Endringer utenfor området</h3>
+              <p>Oppgaven stopper. Forsøket legges til side som bevis.</p>
             </li>
             <li>
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <circle cx="12" cy="12" r="9.5" />
                 <path d="M7.5 12h9" />
               </svg>
-              <div>
-                <h3>Passord og nøkler i koden</h3>
-                <p>Finner skanningen en nøkkel, stopper oppgaven før koden sendes til GitHub.</p>
-              </div>
+              <h3>Passord og nøkler i koden</h3>
+              <p>Finner skanningen en nøkkel, sendes ikke koden til GitHub.</p>
             </li>
             <li>
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <circle cx="12" cy="12" r="9.5" />
                 <path d="M7.5 12h9" />
               </svg>
-              <div>
-                <h3>Kode uten uavhengig kontroll</h3>
-                <p>
-                  <span class="hel">AI-en</span> får ikke godkjenne sitt eget arbeid. En annen AI må
-                  ha kontrollert det.
-                </p>
-              </div>
+              <h3>Kode uten uavhengig kontroll</h3>
+              <p>
+                <span class="hel">AI-en</span> får ikke godkjenne sitt eget arbeid. En annen AI må
+                ha kontrollert det.
+              </p>
             </li>
             <li>
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <circle cx="12" cy="12" r="9.5" />
                 <path d="M7.5 12h9" />
               </svg>
-              <div>
-                <h3>Kode som ikke består testene</h3>
-                <p>
-                  Feilen går tilbake til <span class="hel">AI-en</span>. Er forsøkene brukt opp,
-                  stopper oppgaven.
-                </p>
-              </div>
+              <h3>Kode som ikke består testene</h3>
+              <p>
+                Feilen går tilbake til <span class="hel">AI-en</span>. Er forsøkene brukt opp,
+                stopper oppgaven.
+              </p>
             </li>
             <li>
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <circle cx="12" cy="12" r="9.5" />
                 <path d="M7.5 12h9" />
               </svg>
-              <div>
-                <h3>Endringer rett i hovedversjonen</h3>
-                <p>NAO leverer forslag ved siden av. Hovedversjonen er stengt for den.</p>
-              </div>
+              <h3>Endringer rett i hovedversjonen</h3>
+              <p>Den er stengt. NAO kan bare levere et forslag ved siden av.</p>
             </li>
             <li>
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <circle cx="12" cy="12" r="9.5" />
                 <path d="M7.5 12h9" />
               </svg>
-              <div>
-                <h3>Forsøk på å nå andre systemer</h3>
-                <p>
-                  <span class="hel">AI-en</span> arbeider i et lukket miljø og når bare adresser på
-                  en godkjent liste.
-                </p>
-              </div>
+              <h3>Forsøk på å nå andre systemer</h3>
+              <p>
+                <span class="hel">AI-en</span> arbeider i et lukket miljø og når bare adresser på en
+                godkjent liste.
+              </p>
             </li>
           </ul>
           <div class="aapent">
@@ -580,7 +523,7 @@
           <div>
             <details>
               <summary>
-                Kan <span class="hel">AI-en</span> ta i bruk kode uten at vi vet det?
+                <span>Kan <span class="hel">AI-en</span> ta i bruk kode uten at vi vet det?</span>
               </summary>
               <p>
                 Nei. NAO legger fram et forslag og stopper der. Den har ingen funksjon for å
@@ -649,20 +592,18 @@
 
       <section class="slutt">
         <div class="wrap">
-          <div>
-            <h2>
-              Ta med en oppgave. Se hvor <span class="hel">AI-en</span>
-              <em class="script">stopper</em>.
-            </h2>
+          <h2>
+            Ta med en oppgave. Se hvor <span class="hel">AI-en</span>
+            <em class="script">stopper</em>.
+          </h2>
+          <div class="slutt-handling">
             <a
               class="btn"
               href="https://nokto.no/kontakt/?tjeneste=ai-automatisering&amp;fra=nao-slutt#kontaktForm"
               >Be om demo<svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M5 12h14M12 5l7 7-7 7" /></svg
             ></a>
-            <p class="direkte">
-              Eller ring Edin Nokto på <a href="tel:+4792983443">929&nbsp;83&nbsp;443</a>.
-            </p>
+            <p>Eller ring Edin Nokto på <a href="tel:+4792983443">929&nbsp;83&nbsp;443</a>.</p>
           </div>
           <ol class="videre">
             <li>
@@ -692,6 +633,6 @@
         </ul>
       </div>
     </footer>
-    <script src="assets/site.js?v=7312832f" defer></script>
+    <script src="assets/site.js?v=5d7444d8" defer></script>
   </body>
 </html>
