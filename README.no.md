@@ -441,7 +441,7 @@ Observert direkte ved å kjøre kommandoene mot dette repoet:
 | `pnpm run test`                                                            | 635 bestått, 28 hoppet over (49 testfiler)               |
 | `pnpm run test:coverage`                                                   | 90,93 % linjedekning i `src/` (krav: 85 %)               |
 | CLI-kontrakttest (claude 2.1.352, codex 0.179.0)                           | 11 bestått                                               |
-| Sandbox-tester med Docker 29.10.2                                           | 41 bestått (6 filer, 12 mot ekte Docker)                 |
+| Sandbox-tester med Docker 29.10.2                                          | 41 bestått (6 filer, 12 mot ekte Docker)                 |
 | gitleaks-tester mot gitleaks 8.28.0                                        | 21 bestått                                               |
 | OTLP-eksport til OpenTelemetry Collector contrib 0.167.0 (manuelt, Docker) | Loggposter og spans mottatt under én trace-ID            |
 | `pnpm run build`                                                           | Fullfører                                                |

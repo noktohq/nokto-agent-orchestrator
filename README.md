@@ -443,7 +443,7 @@ Directly observed by running the commands below against this repository:
 | `pnpm run test`                                                         | 635 passed, 28 skipped (49 test files)                    |
 | `pnpm run test:coverage`                                                | 90.93 % line coverage in `src/` (requirement: 85 %)       |
 | CLI contract test (claude 2.1.352, codex 0.179.0)                       | 11 passed                                                 |
-| Sandbox tests with Docker 29.10.2                                        | 41 passed (6 files, 12 against real Docker)               |
+| Sandbox tests with Docker 29.10.2                                       | 41 passed (6 files, 12 against real Docker)               |
 | gitleaks tests against gitleaks 8.28.0                                  | 21 passed                                                 |
 | OTLP export to OpenTelemetry Collector contrib 0.167.0 (manual, Docker) | Log records and spans received under one trace id         |
 | `pnpm run build`                                                        | Succeeds                                                  |
