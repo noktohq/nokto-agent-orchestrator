@@ -30,6 +30,10 @@ decisions_needed:
     brukernavnerom og mount, altså en større kjerneflate for agenten. Uten den implementerer Claude, og Codex
     gjennomgår'
 done:
+  - what: '@types/node 22.12.0 (var 20.19), låst til ~22.12 så typene ikke tilbyr API-er som mangler i Node 22.12'
+    at: '2026-12-28'
+    evidence: 'På Node 22.12.0: vitest 687 bestått, 30 hoppet over; lint, format:check, typecheck, check:site,
+      test:counts, bygg og pnpm audit --prod grønne'
   - what: 'Cloud Run-siden: påstanden om bruk i produksjon er fjernet fra bunnteksten, av samme grunn som i README.
       Ikke rullet ut'
     at: '2026-12-28'
@@ -400,7 +404,7 @@ security_findings:
     status: accepted
     ref: 'SECURITY.md: Known limitations'
     since: '2026-12-20'
-updated_at: '2026-12-28T04:49:00Z'
+updated_at: '2026-12-28T06:30:00Z'
 sources:
   - README.md
   - RUNBOOK.md
