@@ -2,6 +2,33 @@
 
 Version numbers follow [Semantic Versioning](https://semver.org/).
 
+## 2.1.0 – 2026-12-28
+
+A contract without provider lists now works in the Docker sandbox with a key for Claude and one for Codex or Gemini, and several tasks can run as one queue. There are no breaking changes to the contract format, the commands or the MCP tools.
+
+Upgrading: a contract that leaves out `constraints.allowedImplementers` can now be implemented by Claude. Set `allowedImplementers: [codex]` to keep Codex only. In the sandbox, a CLI without a key in the environment counts as unavailable.
+
+### Added
+
+- **Task queue: `run-queue` and the MCP tool `agent_run_queue`.** Runs several contracts one after another with a shared cost limit (`--max-cost-usd`) and one branch and pull request per task. The same command continues a stopped queue; the limit counts from zero for each command. Nothing is merged. See [Task queue](README.md#task-queue).
+- The resumable failure kind `run_budget_exceeded`, for a task stopped by the queue's limit. The task's own `maxCostUsd` is unchanged.
+- `doctor` and `agent_doctor` report `readiness`: whether a contract with default values can run from plan to pull request, who will implement and review, and what is missing. `sandbox.credentialBlocker` shows which key is missing.
+
+### Changed
+
+- **`constraints.allowedImplementers` defaults to `[codex, claude]`** (was `[codex]`). Under Docker's default seccomp profile Codex cannot change files, so Claude implements and Codex reviews. The container restrictions and the requirement for an independent review are unchanged.
+- **`run` checks before the first paid call that the task can get an implementer, a primary review and an independent review.** It stops as `provider_unavailable`, which is resumable. A missing independent review used to show only after paid planning, implementation and review.
+- A plan that was paid for but not yet validated is stored, and `resume` validates it instead of making a new one.
+
+### Verified
+
+- The complete flow from `run-queue` to pull request in the real Docker sandbox, with real containers, seccomp profile, egress proxy and Git, and with fake model answers. Commands, results and limits are in [TESTRAPPORT.md](TESTRAPPORT.md) (Norwegian).
+
+### Not verified
+
+- An end-to-end run from contract to pull request with real model calls, for a single task or a queue.
+- Claude in any role and Gemini, with real model calls. Only Codex as secondary reviewer has been checked, against 2.0.0.
+
 ## 2.0.1 – 2026-12-28
 
 Fixes a fault in 2.0.0 found by the first real model calls: Codex, the default implementer, cannot change files in the Docker sandbox. There are no breaking changes.

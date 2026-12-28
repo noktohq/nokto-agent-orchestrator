@@ -5,9 +5,10 @@ project: nokto-agent-orchestrator — agentisk kodeleveranse via PR
 repo: noktohq/nokto-agent-orchestrator
 state: active
 phase: v1 i bruk; P0 og P1-1 til P1-7 flettet til main etter revisjon desember 2026
-now: 'v2.0.0 er utgitt (tag på 7607287). Delvis E2E-test med ekte Codex-kall 2026-12-28 fant at Codex, som er
-  standard implementerer, ikke kan endre filer i Docker-sandboxen. Rettelsen er på main (8435989), og v2.0.1 er
-  klargjort, men ikke tagget. Hele kjeden til PR med ekte Claude er ikke kjørt'
+now: 'v2.0.0 er utgitt (tag på 7607287). v2.0.1 er på main (121389d), men ikke tagget. v2.1.0 er ferdig bygget
+  og testet på grenen nokto/gracious-maxwell-5q9uma: oppgavekø (run-queue, agent_run_queue) og kjøring uten
+  ekstra oppsett i sandboxen. Tester og begrensninger står i TESTRAPPORT.md. Hele kjeden til PR med ekte
+  modeller er ikke kjørt'
 next:
   - 'Verifiser med ekte modellkall: Claude (plan, planvalidering, implementering, gjennomgang) og Gemini
     responseJsonSchema med type-lister og additionalProperties. Codex er verifisert som sekundær kontroll'
@@ -21,8 +22,10 @@ next:
     testkommandoen på main (50ca7bb), men uten ruleset. Gjenstår: ruleset på main der, token, miljøet
     e2e-smoke og E2E_REPO (RUNBOOK: E2E-røyktest), og første kjøring for hånd'
 waiting:
-  - 'Eier godkjenner utgivelse av v2.0.1. Deretter: tag på merge-commiten, GitHub-utgivelse, og nettsiden og
-    OG-bildet til v2.0.1 (RUNBOOK: Utgivelse). Steg 1 der, grønn røyktest, er ikke oppfylt'
+  - 'Eier godkjenner og fletter v2.1.0, og lager tag og GitHub-utgivelse på merge-commiten (RUNBOOK:
+    Utgivelse). Deretter nettsiden og OG-bildet til v2.1.0. De viser v2.0.1, som ikke er tagget, så lenkene og
+    installasjonskommandoen der feiler til v2.0.1 er tagget eller siden er oppdatert. Steg 1, grønn røyktest,
+    er ikke oppfylt'
   - 'Eier aktiverer ruleset på main (Settings → Rules: PR med minst 1 godkjenning, Block force pushes).
     Preflight stopper run/resume mot main til dette er gjort; verifiser med doctor --base-branch main.
     Sjekket 2026-12-27: ingen rulesets, og main har ingen klassisk grenbeskyttelse'
@@ -32,6 +35,13 @@ decisions_needed:
     brukernavnerom og mount, altså en større kjerneflate for agenten. Uten den implementerer Claude, og Codex
     gjennomgår'
 done:
+  - what: 'v2.1.0: oppgavekø med felles kostnadstak og én PR per oppgave, allowedImplementers er som standard
+      codex og deretter claude, sjekk av implementerer, uavhengig gjennomgang og nøkler før første betalte kall
+      (doctor: readiness), og ny feiltype run_budget_exceeded'
+    at: '2026-12-28'
+    evidence: 'Commit f1ac1b7, TESTRAPPORT.md: vitest 52 filer, 687 bestått, 30 hoppet over; linjedekning 91,44 %
+      i src/; 53 sandbox-tester mot Docker 29.10.2, også fra kø til PR med falske modellsvar; 11
+      CLI-kontrakttester; 21 gitleaks-tester; 15 av 15 innlagte feil oppdaget. CI er ikke kjørt ennå'
   - what: 'Codex som ikke kan skrive i sandboxen, oppdages uten modellkall (doctor: sandbox.codexWriteBlocker),
       neste i allowedImplementers brukes, og run stopper før betalt planlegging når ingen kan brukes. Nytt
       OG-bilde for v2.0.0 i docs/social-preview.png'
@@ -240,20 +250,19 @@ environment:
 production_status: unknown
 production_note: deploy/cloudrun finnes; om Cloud Run-tjenesten kjører nå er ukjent.
 branch: main
-last_verified_commit: 7607287
+last_verified_commit: f1ac1b7
 last_checkpoint:
-  at: '2026-12-27'
+  at: '2026-12-28'
   branch: nokto/gracious-maxwell-5q9uma
-  commit: 7607287
+  commit: f1ac1b7
   dirty: false
   done:
-    - 'v2.0.0 utgitt fra 7607287'
-    - 'Nettsiden oppdatert til v2.0.0'
+    - 'v2.1.0 bygget og testet: kode og tester i f1ac1b7, dokumentasjon og TESTRAPPORT.md i commiten etter'
   verified:
-    - 'CI på 7607287: validate, cli-contract, sandbox og security grønne'
-    - 'Installasjon fra 7607287 med npm 11; pnpm 9.15.0 og pnpm 10 prøvd på 5f5608c, npm 10.9.9 feiler'
-    - 'Siden i Chromium ved 1280 og 390 px uten horisontal overflyt og uten sidefeil'
+    - 'Alle suiter, lint, format, typer, bygg, pnpm audit og mutasjonssjekk lokalt på f1ac1b7 (TESTRAPPORT.md)'
+    - 'Installasjon fra f1ac1b7 med npm 11: nokto-agent --version = 2.1.0'
   not_verified:
+    - 'CI på v2.1.0 (kjører når pull requesten åpnes)'
     - 'E2E-røyktesten med ekte CLI-er og modellkall: ikke kjørt (testrepoet mangler
       ruleset; token og nøkler er ikke lagt inn)'
     - 'Workflowen e2e-smoke.yml på GitHub (hoppes over til E2E_REPO er satt)'
@@ -271,7 +280,7 @@ last_checkpoint:
     - 'P1-5: første ekte kjøring av røyktesten og ukentlig grønn'
     - 'P1-2: bekreft med et ekte kall om Claude oppgir kostnaden når det stoppes'
   blockers: []
-  next_action: 'Kjør en oppgave med ekte modellkall og rett det som eventuelt feiler, i v2.0.1'
+  next_action: 'Åpne pull request for v2.1.0 og kontroller CI. Etter flettingen: tag og utgivelse, og så nettsiden'
 last_session: null
 security_findings:
   - what: allowedPaths håndheves ikke strukturelt mot implementerers diff (kjent gap)
@@ -353,7 +362,7 @@ security_findings:
     status: accepted
     ref: 'SECURITY.md: Known limitations'
     since: '2026-12-20'
-updated_at: '2026-12-27T22:00:00Z'
+updated_at: '2026-12-28T01:15:00Z'
 sources:
   - README.md
   - RUNBOOK.md
