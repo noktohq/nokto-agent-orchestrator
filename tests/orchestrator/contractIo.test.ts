@@ -46,6 +46,34 @@ describe('loadTaskContract', () => {
     expect(contract.scope.allowProtectedPaths).toEqual([]);
     expect(contract.scope.immutablePaths).toEqual([]);
     expect(contract.constraints.requireIndependentReview).toBe(true);
+
+    // Merge-nøkler: grenser fra et anker må ikke forsvinne stille (js-yaml 5 har dem av).
+    writeFileSync(
+      file,
+      [
+        'felles: &felles',
+        '  maxCostUsd: 3',
+        '  maxRetries: 0',
+        'id: my-task',
+        'title: 2026-12-28',
+        'goal: Et mål',
+        'scope:',
+        '  description: x',
+        '  allowedPaths: ["src/**"]',
+        'acceptanceCriteria: ["x"]',
+        'testRequirements:',
+        '  commands: ["pnpm run lint"]',
+        'constraints:',
+        '  <<: *felles',
+        '  maxRetries: 1',
+      ].join('\n'),
+      'utf8'
+    );
+    const merged = loadTaskContract(file);
+    expect(merged.constraints.maxCostUsd).toBe(3);
+    expect(merged.constraints.maxRetries).toBe(1);
+    // En dato uten anførselstegn er tekst (YAML 1.2), ikke Date.
+    expect(merged.title).toBe('2026-12-28');
   });
 
   function writeScope(name: string, scopeLines: string[]): string {
@@ -149,6 +177,9 @@ describe('loadTaskContract', () => {
   it('kaster ContractParseError når kontrakten mangler påkrevde felt', () => {
     const file = resolve(dir, 'invalid.yaml');
     writeFileSync(file, 'id: my-task\ntitle: kun tittel\n', 'utf8');
+    expect(() => loadTaskContract(file)).toThrow(ContractParseError);
+    // En tom fil kaster i js-yaml 5 (var undefined).
+    writeFileSync(file, '', 'utf8');
     expect(() => loadTaskContract(file)).toThrow(ContractParseError);
   });
 
