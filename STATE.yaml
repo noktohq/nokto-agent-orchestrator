@@ -30,6 +30,12 @@ decisions_needed:
     brukernavnerom og mount, altså en større kjerneflate for agenten. Uten den implementerer Claude, og Codex
     gjennomgår'
 done:
+  - what: 'js-yaml 5.6.1 (var 4.3.2). Oppgavekontrakter leses som YAML 1.2 med merge-nøkler: uten mergeTag ville
+      grenser fra et anker, som maxCostUsd, forsvunnet stille. @types/js-yaml er fjernet, fordi pakken har egne
+      typer'
+    at: '2026-12-28'
+    evidence: 'På Node 22.12.0: vitest 687 bestått, 30 hoppet over; lint, format:check, typecheck, check:site,
+      test:counts, bygg og pnpm audit --prod grønne; CLI og MCP-server røyktestet uten modellkall'
   - what: 'Cloud Run-siden: påstanden om bruk i produksjon er fjernet fra bunnteksten, av samme grunn som i README.
       Ikke rullet ut'
     at: '2026-12-28'
