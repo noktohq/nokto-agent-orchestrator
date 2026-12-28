@@ -30,6 +30,10 @@ decisions_needed:
     brukernavnerom og mount, altså en større kjerneflate for agenten. Uten den implementerer Claude, og Codex
     gjennomgår'
 done:
+  - what: 'Node.js 22.13 er minstekravet (var 22.12): package.json, README og docs/utviklere. eslint 10 krever det'
+    at: '2026-12-28'
+    evidence: 'På Node 22.13.0: vitest 687 bestått, 30 hoppet over; lint, format:check, typecheck, check:site,
+      test:counts, bygg og pnpm audit --prod grønne'
   - what: 'typescript 6.0.3 (var 5.9.3), låst til ~6.0. typescript 7 er ikke tatt: @typescript-eslint 8.77.0
       støtter bare versjoner under 6.1'
     at: '2026-12-28'
@@ -295,7 +299,7 @@ milestones:
     date: '2026-12-22'
     evidence: 'PR #18, merge-commit 312f58c på main'
 environment:
-  runtime: Node 22.12+, pnpm 9; Docker og sandbox-image med claude og codex (sandbox/Dockerfile); gitleaks 8
+  runtime: Node 22.13+, pnpm 9; Docker og sandbox-image med claude og codex (sandbox/Dockerfile); gitleaks 8
     valgfritt (AGENT_GITLEAKS); GEMINI_API_KEY valgfritt; claude/codex på verten bare med --unsafe-host
   deploy: CLI/MCP-prosess lokalt; deploy/cloudrun for endepunkt
   url: null
