@@ -5,10 +5,9 @@ project: nokto-agent-orchestrator — agentisk kodeleveranse via PR
 repo: noktohq/nokto-agent-orchestrator
 state: active
 phase: v1 i bruk; P0 og P1-1 til P1-7 flettet til main etter revisjon desember 2026
-now: 'v2.0.0 er utgitt (tag på 7607287). v2.0.1 er på main (121389d), men ikke tagget. v2.1.0 er ferdig bygget
-  og testet på grenen nokto/gracious-maxwell-5q9uma: oppgavekø (run-queue, agent_run_queue) og kjøring uten
-  ekstra oppsett i sandboxen. Tester og begrensninger står i TESTRAPPORT.md. Hele kjeden til PR med ekte
-  modeller er ikke kjørt'
+now: 'v2.1.0 er utgitt (tag på bf7820d): oppgavekø (run-queue, agent_run_queue) og kjøring uten ekstra oppsett i
+  sandboxen. v2.0.1 ble ikke tagget; endringene er med i v2.1.0. Tester og begrensninger står i TESTRAPPORT.md.
+  Hele kjeden til PR med ekte modeller er ikke kjørt'
 next:
   - 'Verifiser med ekte modellkall: Claude (plan, planvalidering, implementering, gjennomgang) og Gemini
     responseJsonSchema med type-lister og additionalProperties. Codex er verifisert som sekundær kontroll'
@@ -22,10 +21,6 @@ next:
     testkommandoen på main (50ca7bb), men uten ruleset. Gjenstår: ruleset på main der, token, miljøet
     e2e-smoke og E2E_REPO (RUNBOOK: E2E-røyktest), og første kjøring for hånd'
 waiting:
-  - 'Eier godkjenner og fletter v2.1.0, og lager tag og GitHub-utgivelse på merge-commiten (RUNBOOK:
-    Utgivelse). Deretter nettsiden og OG-bildet til v2.1.0. De viser v2.0.1, som ikke er tagget, så lenkene og
-    installasjonskommandoen der feiler til v2.0.1 er tagget eller siden er oppdatert. Steg 1, grønn røyktest,
-    er ikke oppfylt'
   - 'Eier aktiverer ruleset på main (Settings → Rules: PR med minst 1 godkjenning, Block force pushes).
     Preflight stopper run/resume mot main til dette er gjort; verifiser med doctor --base-branch main.
     Sjekket 2026-12-27: ingen rulesets, og main har ingen klassisk grenbeskyttelse'
@@ -35,6 +30,13 @@ decisions_needed:
     brukernavnerom og mount, altså en større kjerneflate for agenten. Uten den implementerer Claude, og Codex
     gjennomgår'
 done:
+  - what: 'v2.1.0 utgitt: tag, GitHub-utgivelse, docs/index.html og docs/social-preview.png. Grønn røyktest (steg 1
+      i RUNBOOK: Utgivelse) var ikke oppfylt, og utgivelsesteksten sier at hele kjeden ikke er testet med ekte
+      modeller'
+    at: '2026-12-28'
+    evidence: 'PR #34, tag v2.1.0 på bf7820d med grønn CI (validate, cli-contract, sandbox, security); installasjon
+      fra taggen med npm 11 gir nokto-agent --version = 2.1.0; lenkene i utgivelsen og på siden svarer 200,
+      unntatt CI-lenken på siden, som ikke lot seg kontrollere fra testmiljøet (403 i proxyen)'
   - what: 'v2.1.0: oppgavekø med felles kostnadstak og én PR per oppgave, allowedImplementers er som standard
       codex og deretter claude, sjekk av implementerer, uavhengig gjennomgang og nøkler før første betalte kall
       (doctor: readiness), og ny feiltype run_budget_exceeded'
@@ -251,18 +253,20 @@ environment:
 production_status: unknown
 production_note: deploy/cloudrun finnes; om Cloud Run-tjenesten kjører nå er ukjent.
 branch: main
-last_verified_commit: f1ac1b7
+last_verified_commit: bf7820d
 last_checkpoint:
   at: '2026-12-28'
   branch: nokto/gracious-maxwell-5q9uma
-  commit: f1ac1b7
+  commit: bf7820d
   dirty: false
   done:
-    - 'v2.1.0 bygget og testet: kode og tester i f1ac1b7, dokumentasjon og TESTRAPPORT.md i commiten etter'
+    - 'v2.1.0 utgitt fra bf7820d'
+    - 'Nettsiden og OG-bildet oppdatert til v2.1.0'
   verified:
     - 'Alle suiter, lint, format, typer, bygg, pnpm audit og mutasjonssjekk lokalt på f1ac1b7 (TESTRAPPORT.md)'
-    - 'Installasjon fra f1ac1b7 med npm 11: nokto-agent --version = 2.1.0'
-    - 'CI på ba564ee: validate, cli-contract, sandbox og security grønne'
+    - 'Installasjon fra taggen v2.1.0 med npm 11: nokto-agent --version = 2.1.0'
+    - 'CI på bf7820d: validate, cli-contract, sandbox og security grønne'
+    - 'Siden i Chromium ved 1280 og 390 px uten horisontal overflyt og uten sidefeil'
   not_verified:
     - 'E2E-røyktesten med ekte CLI-er og modellkall: ikke kjørt (testrepoet mangler
       ruleset; token og nøkler er ikke lagt inn)'
@@ -281,7 +285,7 @@ last_checkpoint:
     - 'P1-5: første ekte kjøring av røyktesten og ukentlig grønn'
     - 'P1-2: bekreft med et ekte kall om Claude oppgir kostnaden når det stoppes'
   blockers: []
-  next_action: 'Eier fletter PR #34. Deretter: tag v2.1.0 og GitHub-utgivelse på merge-commiten, og så nettsiden'
+  next_action: 'Sett opp testrepoet og nøklene, og kjør røyktesten med ekte modellkall (RUNBOOK: E2E-røyktest)'
 last_session: null
 security_findings:
   - what: allowedPaths håndheves ikke strukturelt mot implementerers diff (kjent gap)
@@ -363,7 +367,7 @@ security_findings:
     status: accepted
     ref: 'SECURITY.md: Known limitations'
     since: '2026-12-20'
-updated_at: '2026-12-28T01:15:00Z'
+updated_at: '2026-12-28T01:25:00Z'
 sources:
   - README.md
   - RUNBOOK.md
