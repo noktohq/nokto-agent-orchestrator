@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
-import { Command, CommanderError } from 'commander';
+import { Command, CommanderError, InvalidArgumentError } from 'commander';
 import { loadConfig, ConfigError } from './config.js';
 import { auditFiles, verifyAuditFile } from './audit.js';
 import { existsSync } from 'node:fs';
@@ -23,6 +23,8 @@ import type { OrchestratorConfig } from './config.js';
 import { TaskStore, TaskStoreError } from './orchestrator/taskStore.js';
 import { BaseBranchProtectionError, checkBaseBranchProtection } from './security/baseProtection.js';
 import { ContractParseError, loadTaskContract } from './orchestrator/contractIo.js';
+import { loadQueue, QueueError, runQueue } from './orchestrator/queue.js';
+import { describeReadiness } from './orchestrator/readiness.js';
 import { openRunner, SandboxUnavailableError, type Runner } from './sandbox/runner.js';
 import { inspectGitleaks } from './security/gitleaks.js';
 import { inspectSandbox } from './sandbox/docker.js';
@@ -54,6 +56,15 @@ function stubPlan(contract: TaskContract): TaskPlan {
 
 const UNSAFE_HOST_HELP =
   'kjør agentene og verifisering direkte på verten UTEN sandbox: agenten kan lese alt brukeren kan lese og nå hele nettet (auditeres)';
+
+/** Et beløp i USD fra kommandolinjen. Hele verdien må være et tall: "5usd" avvises. */
+function parseUsd(raw: string): number {
+  const n = Number(raw);
+  if (raw.trim() === '' || !Number.isFinite(n) || n <= 0) {
+    throw new InvalidArgumentError('Må være et tall over 0.');
+  }
+  return n;
+}
 
 /**
  * Runner for en frittstående kommando (plan, review, verify) med egen id, så en samtidig
@@ -93,7 +104,7 @@ export function buildProgram(io: CliIo, exit: { code: number }): Command {
     .description(
       'Nokto multi-agent-orkestrator — Claude Code + OpenAI Codex + Google Gemini + GitHub'
     )
-    .version('2.0.1');
+    .version('2.1.0');
 
   program
     .command('doctor')
@@ -110,9 +121,17 @@ export function buildProgram(io: CliIo, exit: { code: number }): Command {
       const sandbox = await inspectSandbox();
       const gitleaks = await inspectGitleaks();
       const telemetry = describeTelemetry(config.otlp);
+      const readiness = describeReadiness(config, sandbox);
       if (opts.baseBranch) {
         const baseBranchProtection = await checkBaseBranchProtection(config, opts.baseBranch);
-        printJson({ providers: report, sandbox, gitleaks, telemetry, baseBranchProtection });
+        printJson({
+          providers: report,
+          sandbox,
+          readiness,
+          gitleaks,
+          telemetry,
+          baseBranchProtection,
+        });
         if (!baseBranchProtection.ok) {
           io.stderr(
             `Advarsel: basegrenen "${opts.baseBranch}" oppfyller ikke kravene: ${baseBranchProtection.problems.join(' ')}\n`
@@ -120,13 +139,15 @@ export function buildProgram(io: CliIo, exit: { code: number }): Command {
           exit.code = 1;
         }
       } else {
-        printJson({ providers: report, sandbox, gitleaks, telemetry });
+        printJson({ providers: report, sandbox, readiness, gitleaks, telemetry });
       }
       if (gitleaks.mode === 'required' && !gitleaks.available) {
         io.stderr(`Advarsel: ${gitleaks.detail}\n`);
       }
       if (!sandbox.available) {
         io.stderr(`Advarsel: sandboxen er utilgjengelig — ${sandbox.detail}\n`);
+      } else {
+        for (const problem of readiness.problems) io.stderr(`Advarsel: ${problem}\n`);
       }
       // Gemini teller ikke som implementerer — den kan kun brukes til gjennomgangsroller.
       const implementerAvailable = report.some(
@@ -176,6 +197,45 @@ export function buildProgram(io: CliIo, exit: { code: number }): Command {
         });
         printJson(state);
         if (state.phase === 'failed') exit.code = 1;
+      }
+    );
+
+  program
+    .command('run-queue')
+    .description(
+      'Kjører flere oppgaver etter hverandre med felles kostnadstak og én PR per oppgave. Kjør samme kommando igjen for å fortsette en avbrutt kø'
+    )
+    .requiredOption('--tasks <filer...>', 'stier til oppgavekontrakter (YAML/JSON), i rekkefølge')
+    .option(
+      '--max-cost-usd <beløp>',
+      'felles kostnadstak for køen i USD, i tillegg til hver oppgaves constraints.maxCostUsd',
+      parseUsd
+    )
+    .option('--stop-on-failure', 'stopp køen når en oppgave ikke får PR (standard: gå videre)')
+    .option(
+      '--allow-unprotected-base',
+      'kjør selv om basegrenen ikke krever PR med godkjenning og blokkerer force-push (auditeres)'
+    )
+    .option('--unsafe-host', UNSAFE_HOST_HELP)
+    .action(
+      async (opts: {
+        tasks: string[];
+        maxCostUsd?: number;
+        stopOnFailure?: boolean;
+        allowUnprotectedBase?: boolean;
+        unsafeHost?: boolean;
+      }) => {
+        const config = loadConfig();
+        const store = new TaskStore(config.stateDir);
+        const report = await runQueue({ config, store }, loadQueue(opts.tasks, store), {
+          ...(opts.maxCostUsd !== undefined ? { maxCostUsd: opts.maxCostUsd } : {}),
+          stopOnFailure: opts.stopOnFailure === true,
+          allowUnprotectedBase: opts.allowUnprotectedBase === true,
+          unsafeHost: opts.unsafeHost === true,
+          onProgress: (line) => io.stderr(`${line}\n`),
+        });
+        printJson(report);
+        if (!report.ok) exit.code = 1;
       }
     );
 
@@ -365,6 +425,7 @@ export async function runCli(argv: readonly string[], io: CliIo = processIo): Pr
       err instanceof CliFailure ||
       err instanceof ConfigError ||
       err instanceof ContractParseError ||
+      err instanceof QueueError ||
       err instanceof TaskStoreError ||
       err instanceof BaseBranchProtectionError ||
       err instanceof SandboxUnavailableError ||

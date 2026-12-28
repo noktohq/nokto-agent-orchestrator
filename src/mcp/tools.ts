@@ -18,6 +18,8 @@ import { openRunner } from '../sandbox/runner.js';
 import type { CallContext } from '../orchestrator/modelCall.js';
 import { TaskStore } from '../orchestrator/taskStore.js';
 import { loadTaskContract } from '../orchestrator/contractIo.js';
+import { loadQueue, runQueue } from '../orchestrator/queue.js';
+import { describeReadiness } from '../orchestrator/readiness.js';
 import { checkBaseBranchProtection } from '../security/baseProtection.js';
 import { inspectGitleaks } from '../security/gitleaks.js';
 import { inspectSandbox } from '../sandbox/docker.js';
@@ -77,7 +79,7 @@ const UNSAFE_HOST_DESCRIPTION =
  * testene kobler den til en klient i samme prosess.
  */
 export function createMcpServer(): McpServer {
-  const server = new McpServer({ name: 'nokto-agent-orchestrator', version: '2.0.1' });
+  const server = new McpServer({ name: 'nokto-agent-orchestrator', version: '2.1.0' });
 
   server.registerTool(
     'agent_doctor',
@@ -99,10 +101,14 @@ export function createMcpServer(): McpServer {
         const sandbox = await inspectSandbox();
         const gitleaks = await inspectGitleaks();
         const telemetry = describeTelemetry(config.otlp);
-        if (!baseBranch) return textResult({ providers, sandbox, gitleaks, telemetry });
+        const readiness = describeReadiness(config, sandbox);
+        if (!baseBranch) {
+          return textResult({ providers, sandbox, readiness, gitleaks, telemetry });
+        }
         return textResult({
           providers,
           sandbox,
+          readiness,
           gitleaks,
           telemetry,
           baseBranchProtection: await checkBaseBranchProtection(config, baseBranch),
@@ -174,6 +180,56 @@ export function createMcpServer(): McpServer {
           unsafeHost: unsafeHost === true,
         });
         return textResult(state);
+      } catch (err) {
+        return errorResult(err);
+      }
+    }
+  );
+
+  server.registerTool(
+    'agent_run_queue',
+    {
+      title: 'Run queue',
+      description:
+        'Kjører flere oppgavekontrakter etter hverandre med felles kostnadstak og én PR per oppgave. Fletter aldri. Samme kall igjen hopper over oppgaver med PR og fortsetter avbrutte. agent_cancel_task stopper oppgaven som kjører, og køen går videre til neste. Kan ta lang tid.',
+      inputSchema: {
+        taskFiles: z
+          .array(z.string())
+          .min(1)
+          .describe('Stier til oppgavekontrakter (YAML/JSON), i rekkefølgen de skal kjøres'),
+        maxCostUsd: z
+          .number()
+          .positive()
+          .optional()
+          .describe(
+            'Felles kostnadstak for køen i USD, i tillegg til hver oppgaves constraints.maxCostUsd'
+          ),
+        stopOnFailure: z
+          .boolean()
+          .optional()
+          .describe('Stopp køen når en oppgave ikke får PR. Standard er å gå videre til neste.'),
+        allowUnprotectedBase: z
+          .boolean()
+          .optional()
+          .describe(
+            'Kjør selv om basegrenen ikke er beskyttet (PR med godkjenning, ingen force-push). Auditeres.'
+          ),
+        unsafeHost: z.boolean().optional().describe(UNSAFE_HOST_DESCRIPTION),
+      },
+    },
+    async ({ taskFiles, maxCostUsd, stopOnFailure, allowUnprotectedBase, unsafeHost }, extra) => {
+      try {
+        const config = loadConfig();
+        const store = new TaskStore(config.stateDir);
+        return textResult(
+          await runQueue({ config, store }, loadQueue(taskFiles, store), {
+            ...(maxCostUsd !== undefined ? { maxCostUsd } : {}),
+            stopOnFailure: stopOnFailure === true,
+            allowUnprotectedBase: allowUnprotectedBase === true,
+            unsafeHost: unsafeHost === true,
+            signal: extra.signal,
+          })
+        );
       } catch (err) {
         return errorResult(err);
       }

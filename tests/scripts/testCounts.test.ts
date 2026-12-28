@@ -24,7 +24,11 @@ function report(overrides: Partial<VitestJsonReport> = {}): VitestJsonReport {
       { name: '/repo/tests/a.test.ts', assertionResults: [{ status: 'passed' }] },
       {
         name: '/repo/tests/sandbox/docker.integration.test.ts',
-        assertionResults: [{ status: 'passed' }, { status: 'passed' }, { status: 'skipped' }],
+        assertionResults: [{ status: 'passed' }, { status: 'skipped' }],
+      },
+      {
+        name: '/repo/tests/sandbox/pipeline.integration.test.ts',
+        assertionResults: [{ status: 'passed' }],
       },
     ],
     ...overrides,
@@ -62,7 +66,7 @@ const texts: Record<ReadmeFile, string> = {
 
 describe('countsFromReport', () => {
   it('leser totaler, filer og beståtte Docker-integrasjonstester', () => {
-    expect(countsFromReport(report())).toEqual(counts());
+    expect(countsFromReport(report())).toEqual(counts({ files: 3 }));
   });
 
   it('regner todo som hoppet over og godtar Windows-stier', () => {

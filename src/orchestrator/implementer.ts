@@ -70,7 +70,10 @@ export async function usableImplementers(
   const skipped: { name: ImplementerName; reason: string }[] = [];
   for (const name of contract.constraints.allowedImplementers) {
     if (!available.has(name) || !getProvider(name, ctx.config).canWrite) {
-      skipped.push({ name, reason: 'CLI-en finnes ikke der agentene kjører.' });
+      skipped.push({
+        name,
+        reason: ctx.runner.credentialBlocker?.(name) ?? 'CLI-en finnes ikke der agentene kjører.',
+      });
       continue;
     }
     const blocker = (await ctx.runner.writeBlocker?.(name)) ?? null;
@@ -91,15 +94,16 @@ function noImplementerError(
 }
 
 /**
- * Stopper før planleggingen, som koster penger, når ingen av de tillatte implementererne kan
- * brukes. Kaster NoImplementerAvailableError.
+ * Implementereren som vil bli brukt. Kaster NoImplementerAvailableError når ingen av de
+ * tillatte kan brukes. Gjør ingen modellkall.
  */
 export async function assertImplementerUsable(
   ctx: CallContext,
   contract: TaskContract
-): Promise<void> {
+): Promise<ImplementerName> {
   const { usable, skipped } = await usableImplementers(ctx, contract);
-  if (usable.length > 0) return;
+  const first = usable[0];
+  if (first !== undefined) return first;
   throw noImplementerError(
     ctx,
     contract,

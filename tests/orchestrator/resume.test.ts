@@ -22,10 +22,8 @@ vi.mock('../../src/orchestrator/worktree.js', async (importOriginal) => ({
   attachWorktree: vi.fn(),
   worktreeHead: vi.fn(),
 }));
-vi.mock('../../src/orchestrator/implementer.js', () => ({
-  assertImplementerUsable: vi.fn(),
-  implementTask: vi.fn(),
-}));
+vi.mock('../../src/orchestrator/implementer.js', () => ({ implementTask: vi.fn() }));
+vi.mock('../../src/orchestrator/readiness.js', () => ({ assertTaskReady: vi.fn() }));
 vi.mock('../../src/orchestrator/reviewer.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/orchestrator/reviewer.js')>()),
   reviewCode: vi.fn(),
@@ -92,7 +90,7 @@ const {
   stepRetries,
   TaskCancelledError,
 } = await import('../../src/orchestrator/pipeline.js');
-const { BudgetExceededError, DeadlineExceededError } =
+const { BudgetExceededError, DeadlineExceededError, RunBudgetExceededError } =
   await import('../../src/orchestrator/modelCall.js');
 const { emptyResponse, ProviderCallError, ProviderUnavailableError } =
   await import('../../src/providers/provider.js');
@@ -525,6 +523,20 @@ describe('resume, retry og cancel (P1-3)', () => {
       expect(store.load(TASK_ID).usage?.costUsd).toBe(2);
     });
 
+    it('v2.1.0: kjøringens kostnadstak stopper uten å bruke opp et forsøk, og kan gjenopptas', async () => {
+      vi.mocked(reviewCode).mockRejectedValueOnce(new RunBudgetExceededError('taket er nådd'));
+      const stopped = await runTask({ config, store }, contract(0), { maxRunCostUsd: 1 });
+      expect(stopped.failure?.kind).toBe('run_budget_exceeded');
+      expect(isResumable(stopped)).toBe(true);
+      expect(stopped.contract.constraints.maxCostUsd).toBeUndefined();
+
+      const resumed = await resumeTask({ config, store }, TASK_ID);
+      expect(resumed.phase).toBe('pr_created');
+      // Implementeringen er betalt og lagret; bare gjennomgangen kjøres igjen.
+      expect(implementTask).toHaveBeenCalledTimes(1);
+      expect(resumed.attempts).toHaveLength(1);
+    });
+
     it('P1-2: kjøretiden lagres og gjelder på tvers av resume; brukt opp er endelig', async () => {
       vi.mocked(implementTask).mockRejectedValueOnce(new DeadlineExceededError('frist nådd'));
       const first = await runTask({ config, store }, contract(0, { maxTotalMinutes: 60 }));
@@ -555,6 +567,22 @@ describe('resume, retry og cancel (P1-3)', () => {
       expect(createTaskPullRequest).not.toHaveBeenCalled();
       const published = await publishTask({ config, store }, TASK_ID);
       expect(published.phase).toBe('pr_created');
+    });
+
+    it('v2.1.0: en betalt plan gjenbrukes når kjøringen stoppet i valideringen', async () => {
+      vi.mocked(validatePlan).mockRejectedValueOnce(new RunBudgetExceededError('taket er nådd'));
+      const stopped = await runTask({ config, store }, contract(0));
+      expect(stopped.failure?.kind).toBe('run_budget_exceeded');
+      expect(stopped.approvedPlan).toBeUndefined();
+      expect(implementTask).not.toHaveBeenCalled();
+
+      const resumed = await resumeTask({ config, store }, TASK_ID);
+      expect(resumed.phase).toBe('pr_created');
+      expect(planTask).toHaveBeenCalledTimes(1);
+      // Planen må fortsatt valideres før noen implementerer.
+      expect(validatePlan).toHaveBeenCalledTimes(2);
+      expect(resumed.draftPlan).toBeUndefined();
+      expect(resumed.approvedPlan?.validation.approved).toBe(true);
     });
 
     it('avvist plan gir plan_rejected', async () => {
@@ -590,6 +618,7 @@ describe('resume, retry og cancel (P1-3)', () => {
       expect(classifyFailure(new TaskCancelledError('x'))).toBe('cancelled');
       expect(classifyFailure(new DeadlineExceededError('x'))).toBe('deadline_exceeded');
       expect(classifyFailure(new BudgetExceededError('x'))).toBe('budget_exceeded');
+      expect(classifyFailure(new RunBudgetExceededError('x'))).toBe('run_budget_exceeded');
       expect(classifyFailure(new ProviderUnavailableError('x'))).toBe('provider_unavailable');
       expect(classifyFailure(new ProviderCallError('x', emptyResponse('codex', {})))).toBe(
         'provider_error'

@@ -16,10 +16,8 @@ vi.mock('../../src/orchestrator/worktree.js', async (importOriginal) => ({
   attachWorktree: vi.fn(),
   worktreeHead: vi.fn(),
 }));
-vi.mock('../../src/orchestrator/implementer.js', () => ({
-  assertImplementerUsable: vi.fn(),
-  implementTask: vi.fn(),
-}));
+vi.mock('../../src/orchestrator/implementer.js', () => ({ implementTask: vi.fn() }));
+vi.mock('../../src/orchestrator/readiness.js', () => ({ assertTaskReady: vi.fn() }));
 vi.mock('../../src/orchestrator/reviewer.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/orchestrator/reviewer.js')>()),
   reviewCode: vi.fn(),
@@ -62,8 +60,8 @@ const { planTask } = await import('../../src/orchestrator/planner.js');
 const { validatePlan } = await import('../../src/orchestrator/validator.js');
 const { createWorktree, removeWorktree, deleteLocalBranch } =
   await import('../../src/orchestrator/worktree.js');
-const { assertImplementerUsable, implementTask } =
-  await import('../../src/orchestrator/implementer.js');
+const { implementTask } = await import('../../src/orchestrator/implementer.js');
+const { assertTaskReady } = await import('../../src/orchestrator/readiness.js');
 const { reviewCode } = await import('../../src/orchestrator/reviewer.js');
 const { needsSecondaryReview, secondaryReviewCode } =
   await import('../../src/orchestrator/secondaryReviewer.js');
@@ -336,8 +334,8 @@ describe('runTask (pipeline, med mockede agent-leverandører)', () => {
       expect(events[0]?.['reason']).toMatch(/Force-push/);
     });
 
-    it('ingen brukbar implementerer stopper kjøringen før den betalte planleggingen', async () => {
-      vi.mocked(assertImplementerUsable).mockRejectedValueOnce(
+    it('en oppgave som ikke kan nå PR, stopper før den betalte planleggingen', async () => {
+      vi.mocked(assertTaskReady).mockRejectedValueOnce(
         new ProviderUnavailableError('codex: bwrap: No permissions')
       );
       const state = await runTask({ config, store: new TaskStore(config.stateDir) }, contract());

@@ -35,7 +35,7 @@ describe('loadTaskContract', () => {
     const contract = loadTaskContract(file);
     expect(contract.id).toBe('my-task');
     expect(contract.constraints.maxRetries).toBe(2);
-    expect(contract.constraints.allowedImplementers).toEqual(['codex']);
+    expect(contract.constraints.allowedImplementers).toEqual(['codex', 'claude']);
     expect(contract.constraints.reviewers).toEqual(['claude', 'gemini']);
     expect(contract.constraints.secondaryReviewers).toEqual(['codex', 'gemini']);
     expect(contract.git.baseBranch).toBe('main');

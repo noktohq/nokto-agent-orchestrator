@@ -106,6 +106,47 @@ export const CONTAINER_AGENT_PASS_ENV: readonly string[] = [
   'CODEX_API_KEY',
 ];
 
+/** Variablene en agent-CLI kan autentisere seg med i containeren, der HOME er tom. */
+const AGENT_CREDENTIAL_ENV = {
+  claude: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN'],
+  codex: ['CODEX_API_KEY', 'OPENAI_API_KEY'],
+} as const;
+
+/**
+ * En egen base-URL kan peke på en gateway som selv legger på nøkkelen. Leverandørens egen adresse
+ * gjør ikke det, så den regnes ikke som innlogging.
+ */
+const AGENT_BASE_URL_ENV = {
+  claude: { name: 'ANTHROPIC_BASE_URL', officialHost: 'api.anthropic.com' },
+  codex: { name: 'OPENAI_BASE_URL', officialHost: 'api.openai.com' },
+} as const;
+
+/**
+ * Hvorfor en agent-CLI ikke kan logge inn i containeren, eller null. Uten nøkkel feiler hvert
+ * kall, og for implementerer og sekundær kontroll skjer det først etter betalte steg. Sier
+ * ingenting om nøkkelen er gyldig, og gjengir aldri verdien.
+ */
+export function missingAgentCredential(
+  cli: keyof typeof AGENT_CREDENTIAL_ENV,
+  env: NodeJS.ProcessEnv = process.env
+): string | null {
+  const isSet = (name: string): boolean => (env[name] ?? '').trim() !== '';
+  const names = AGENT_CREDENTIAL_ENV[cli];
+  const baseUrl = AGENT_BASE_URL_ENV[cli];
+  const viaGateway =
+    isSet(baseUrl.name) && hostOf((env[baseUrl.name] ?? '').trim()) !== baseUrl.officialHost;
+  if (names.some(isSet) || viaGateway) return null;
+  return `Ingen nøkkel for ${cli} i miljøet (${names.join(' eller ')}). Innloggingen på verten når ikke sandboxen.`;
+}
+
+function hostOf(url: string): string | null {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return null;
+  }
+}
+
 /** Variabler docker-CLI-en selv trenger for å finne daemonen. */
 const DOCKER_CLI_ENV_NAMES = new Set(['PATH', 'HOME', 'XDG_RUNTIME_DIR']);
 const DOCKER_CLI_ENV_PREFIXES = ['DOCKER_'];

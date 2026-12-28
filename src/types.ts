@@ -72,7 +72,9 @@ export const taskContractSchema = z.object({
       allowedImplementers: z
         .array(z.enum(['codex', 'claude']))
         .min(1)
-        .default(['codex']),
+        // Claude er med fordi Codex ikke kan endre filer i sandboxen under Dockers standard
+        // seccomp-profil. Med bare codex stopper en kontrakt uten feltet før planleggingen.
+        .default(['codex', 'claude']),
       // Gemini er bevisst IKKE en tillatt implementerer: provideren er API-basert
       // uten CLI-sandbox og kan strukturelt sett aldri endre filer i et worktree.
       // Den kan derimot brukes til gjennomgangsrollene under.
@@ -199,8 +201,9 @@ export interface VerifyResult {
  *
  * - `impl_failed`, `review_rejected`, `verify_failed`: forsøket teller, og neste forsøk får
  *   tilbakemelding.
- * - `provider_unavailable`, `provider_error`, `infra`, `deadline_exceeded`: oppgaven stopper
- *   med forsøket uavsluttet. `resume` fortsetter fra lagret steg. Teller ikke.
+ * - `provider_unavailable`, `provider_error`, `infra`, `deadline_exceeded`,
+ *   `run_budget_exceeded` (køens felles kostnadstak): oppgaven stopper med forsøket
+ *   uavsluttet. `resume` fortsetter fra lagret steg. Teller ikke.
  * - `interrupted`: forsøket ble avbrutt før commit (krasj eller stopp). Teller ikke.
  * - `policy_violation`, `budget_exceeded`, `cancelled`, `plan_rejected`: endelig.
  */
@@ -213,6 +216,7 @@ export const failureKindSchema = z.enum([
   'policy_violation',
   'infra',
   'budget_exceeded',
+  'run_budget_exceeded',
   'deadline_exceeded',
   'cancelled',
   'plan_rejected',
@@ -286,6 +290,8 @@ export interface TaskState {
     baseSha?: string;
     gitConfigDigest?: string;
   };
+  /** Planen fra planleggeren til valideringen er ferdig. `resume` validerer den, uten ny plan. */
+  draftPlan?: TaskPlan;
   /** Den godkjente planen. Gjenbrukes ved `resume`. */
   approvedPlan?: { plan: TaskPlan; validation: { approved: boolean; reasons: string[] } };
   usage?: TaskUsage;
@@ -358,6 +364,7 @@ export const taskStateSchema = z.looseObject({
   security: z
     .looseObject({ baseSha: z.string().optional(), gitConfigDigest: z.string().optional() })
     .optional(),
+  draftPlan: storedPlanSchema.optional(),
   approvedPlan: z
     .looseObject({
       plan: storedPlanSchema,

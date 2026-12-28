@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -93,6 +93,7 @@ describe('CLI: argumenter og feilmeldinger', () => {
       'doctor',
       'plan',
       'run',
+      'run-queue',
       'dry-run',
       'resume',
       'cancel',
@@ -160,6 +161,7 @@ describe('CLI: doctor', () => {
     expect(byName.codex.versionTested).toBe(true);
     expect(byName.gemini.available).toBe(false);
     expect(json.sandbox.available).toBe(false);
+    expect(json.readiness.ready).toBe(false);
     expect(json.gitleaks.mode).toBe('off');
     expect(json.telemetry).toBeDefined();
     expect(json.baseBranchProtection).toBeUndefined();
@@ -389,6 +391,219 @@ describe('CLI: run ende til ende', () => {
   });
 });
 
+describe('CLI: run-queue', () => {
+  const outcomes = (json: unknown): string[] =>
+    (json as Json).tasks.map((t: Json) => `${t.id}:${t.outcome}`);
+  const queueFiles = (...ids: string[]): string[] =>
+    ids.map((id) => world.contractFile(e2eContract(id)));
+  /** Claude oppgir 0.4 USD per kall: en oppgave koster 0.8 (plan og gjennomgang). */
+  const priced = (): ReturnType<typeof happyResponses> => {
+    const base = happyResponses();
+    for (const key of ['claude:plan', 'claude:review']) {
+      base[key] = { ...(base[key] as object), costUsd: 0.4 };
+    }
+    return base;
+  };
+
+  it('flere oppgaver gir hver sin gren og PR, i rekkefølge, og ingenting flettes', async () => {
+    const main = git(world.remote, 'rev-parse', 'main');
+    const tasks = queueFiles('ko-a', 'ko-b', 'ko-c');
+    const res = await cli('run-queue', '--unsafe-host', '--max-cost-usd', '5', '--tasks', ...tasks);
+    expect(res.code).toBe(0);
+    const report = res.json as Json;
+    expect(outcomes(report)).toEqual(['ko-a:pr_created', 'ko-b:pr_created', 'ko-c:pr_created']);
+    expect(report).toMatchObject({ ok: true, stopReason: null, calls: 9, unpricedCalls: 3 });
+    expect(report.costUsd).toBeCloseTo(0.06);
+    expect(report.tasks.map((t: Json) => t.prUrl)).toEqual(
+      [1, 2, 3].map((n) => `https://github.test/test-owner/test-repo/pull/${n}`)
+    );
+    expect(res.stderr).toContain('[1/3] ko-a: starter');
+    expect(res.stderr).toContain('[3/3] ko-c: PR opprettet');
+    expect(res.stderr).toContain('AGENT_CODEX_PRICE_USD_PER_MTOK');
+
+    expect(remoteBranches(world).filter((b) => b.startsWith('agent/'))).toHaveLength(3);
+    expect(git(world.remote, 'rev-parse', 'main')).toBe(main);
+    expect(world.github.requests.some((r) => /merge/i.test(r.path))).toBe(false);
+
+    const verify = await cli('audit', 'verify');
+    expect(verify.code).toBe(0);
+    const verified = verify.json as Json[];
+    expect(verified).toHaveLength(4);
+    expect(verified.every((f) => f.ok)).toBe(true);
+  });
+
+  it('en oppgave som avvises, stopper ikke de andre; --stop-on-failure gjør det', async () => {
+    const reject = {
+      structured: {
+        approved: false,
+        findings: [{ severity: 'blocker', file: 'notes/hello.md', summary: 'Feil hilsen' }],
+      },
+    };
+    const ok = { structured: { approved: true, findings: [] } };
+    world.setResponses({ ...happyResponses(), 'claude:review': [reject, ok] });
+    const on = await cli('run-queue', '--unsafe-host', '--tasks', ...queueFiles('ga-a', 'ga-b'));
+    expect(on.code).toBe(1);
+    expect(outcomes(on.json)).toEqual(['ga-a:failed', 'ga-b:pr_created']);
+    expect((on.json as Json).tasks[0]).toMatchObject({
+      resumable: false,
+      failure: { kind: 'review_rejected' },
+    });
+    expect((on.json as Json).stopReason).toBeNull();
+    expect(on.stderr).toContain('ga-a: feilet (review_rejected)');
+
+    world.setResponses({ ...happyResponses(), 'claude:review': [reject, ok] });
+    const files = queueFiles('st-a', 'st-b');
+    const stop = await cli('run-queue', '--unsafe-host', '--stop-on-failure', '--tasks', ...files);
+    expect(stop.code).toBe(1);
+    expect(outcomes(stop.json)).toEqual(['st-a:failed', 'st-b:not_started']);
+    expect((stop.json as Json).stopReason).toBe('failure');
+  });
+
+  it('kostnadstaket er felles, stopper midt i en oppgave, og samme kommando fortsetter køen', async () => {
+    world.setResponses(priced());
+    const files = queueFiles('ta-a', 'ta-b', 'ta-c');
+    const capped = await cli(
+      'run-queue',
+      '--unsafe-host',
+      '--max-cost-usd',
+      '1',
+      '--tasks',
+      ...files
+    );
+    expect(capped.code).toBe(1);
+    const first = capped.json as Json;
+    expect(outcomes(first)).toEqual(['ta-a:pr_created', 'ta-b:failed', 'ta-c:not_started']);
+    expect(first.stopReason).toBe('budget');
+    expect(first.costUsd).toBeCloseTo(1.2);
+    expect(first.tasks[1]).toMatchObject({
+      resumable: true,
+      failure: { kind: 'run_budget_exceeded' },
+    });
+    // Claude får aldri lov til å bruke mer enn det som er igjen av taket.
+    const budgets = world
+      .calls()
+      .filter((c) => c.provider === 'claude')
+      .map((c) => Number(c.args[c.args.indexOf('--max-budget-usd') + 1]));
+    expect(budgets.map((b) => Number(b.toFixed(2)))).toEqual([1, 0.6, 0.2]);
+    expect(world.calls().map((c) => c.key)).toEqual([
+      'claude:plan',
+      'codex:implement',
+      'claude:review',
+      'claude:plan',
+    ]);
+
+    world.setResponses(priced());
+    const rest = await cli(
+      'run-queue',
+      '--unsafe-host',
+      '--max-cost-usd',
+      '5',
+      '--tasks',
+      ...files
+    );
+    expect(rest.code).toBe(0);
+    const second = rest.json as Json;
+    expect(outcomes(second)).toEqual(['ta-a:already_done', 'ta-b:pr_created', 'ta-c:pr_created']);
+    expect(second.tasks.map((t: Json) => t.resumed)).toEqual([false, true, false]);
+    // Planen for ta-b er betalt og brukes igjen: 0.4 for den, 0.8 for ta-c.
+    expect(second.costUsd).toBeCloseTo(1.2);
+    expect(world.calls().filter((c) => c.key === 'claude:plan')).toHaveLength(1);
+    expect(git(world.remote, 'for-each-ref', '--format=x', 'refs/heads/agent/').trim()).toBe(
+      'x\nx\nx'
+    );
+  });
+
+  it('oppgavens eget budsjett gjelder ved siden av taket og er endelig', async () => {
+    world.setResponses(priced());
+    const base = e2eContract('eg-a');
+    const own = { ...base, constraints: { ...base.constraints, maxCostUsd: 0.3 } };
+    const files = [world.contractFile(own), ...queueFiles('eg-b')];
+    const res = await cli('run-queue', '--unsafe-host', '--max-cost-usd', '9', '--tasks', ...files);
+    expect(outcomes(res.json)).toEqual(['eg-a:failed', 'eg-b:pr_created']);
+    expect((res.json as Json).tasks[0]).toMatchObject({
+      resumable: false,
+      failure: { kind: 'budget_exceeded' },
+    });
+  });
+
+  it('ingenting kjøres når én kontrakt er ugyldig, lik id eller endret siden start', async () => {
+    const [good] = queueFiles('va-a');
+    const bad = resolve(world.root, 'va-bad.json');
+    writeFileSync(bad, '{"id":"va-bad"}');
+    const res = await cli('run-queue', '--unsafe-host', '--tasks', good as string, bad);
+    expect(res.code).toBe(1);
+    expect(res.stderr).toMatch(/^Feil: Køen startet ikke:/);
+    expect(res.stderr).toContain('va-bad.json');
+    expect(res.stderr).not.toMatch(/\n\s+at /);
+    expect(world.calls()).toEqual([]);
+
+    // Avbrutt oppgave med endret kontrakt: resume ville stille brukt den gamle.
+    world.setResponses({ ...happyResponses(), 'claude:review': { isError: true } });
+    const stopped = await cli('run-queue', '--unsafe-host', '--tasks', good as string);
+    expect((stopped.json as Json).tasks[0].resumable).toBe(true);
+    const changed = world.contractFile({ ...e2eContract('va-a'), goal: 'Noe annet' });
+    const again = await cli('run-queue', '--unsafe-host', '--tasks', changed);
+    expect(again.code).toBe(1);
+    expect(again.stderr).toContain('er endret siden oppgave "va-a" ble startet');
+  });
+
+  it('en ferdig oppgave med endret kontrakt gir advarsel, ikke en ny kjøring', async () => {
+    const files = queueFiles('fe-a');
+    expect((await cli('run-queue', '--unsafe-host', '--tasks', ...files)).code).toBe(0);
+    world.contractFile({ ...e2eContract('fe-a'), goal: 'Noe annet' });
+    const again = await cli('run-queue', '--unsafe-host', '--tasks', ...files);
+    expect(again.code).toBe(0);
+    expect(outcomes(again.json)).toEqual(['fe-a:already_done']);
+    expect(again.stderr).toContain('er ulik den oppgave "fe-a" ble kjørt med');
+    expect((again.json as Json).warnings.join(' ')).toContain('Gi den en ny id');
+  });
+
+  it('PR-feil fra GitHub: arbeidet beholdes, og køen viser til publish', async () => {
+    world.github.pullsStatus = 500;
+    const files = queueFiles('pu-a');
+    const res = await cli('run-queue', '--unsafe-host', '--tasks', ...files);
+    expect(res.code).toBe(1);
+    expect(outcomes(res.json)).toEqual(['pu-a:needs_publish']);
+    expect(res.stderr).toContain('publish --task-id pu-a');
+
+    world.github.pullsStatus = 201;
+    expect((await cli('publish', '--task-id', 'pu-a')).code).toBe(0);
+    const done = await cli('run-queue', '--unsafe-host', '--tasks', ...files);
+    expect(done.code).toBe(0);
+    expect(outcomes(done.json)).toEqual(['pu-a:already_done']);
+  });
+
+  it('vaktene er de samme: ubeskyttet basegren og manglende sandbox stopper køen uten modellkall', async () => {
+    const noSandbox = await cli('run-queue', '--tasks', ...queueFiles('sa-a', 'sa-b'));
+    expect(noSandbox.code).toBe(1);
+    expect(outcomes(noSandbox.json)).toEqual(['sa-a:error', 'sa-b:not_started']);
+    expect((noSandbox.json as Json).stopReason).toBe('sandbox');
+
+    world.github.protectedBase = false;
+    const base = await cli('run-queue', '--unsafe-host', '--tasks', ...queueFiles('ba-a', 'ba-b'));
+    expect(base.code).toBe(1);
+    expect(outcomes(base.json)).toEqual(['ba-a:error', 'ba-b:error']);
+    expect(world.calls()).toEqual([]);
+    expect(remoteBranches(world)).toEqual(['main']);
+  });
+
+  it('et ugyldig kostnadstak avvises av commander', async () => {
+    const files = queueFiles('ug-a');
+    for (const value of ['0', '-1', 'abc', '5usd', '']) {
+      const res = await cli(
+        'run-queue',
+        '--unsafe-host',
+        `--max-cost-usd=${value}`,
+        '--tasks',
+        ...files
+      );
+      expect(res.code, value).toBe(1);
+      expect(res.stderr, value).toContain('Må være et tall over 0');
+    }
+    expect(world.calls()).toEqual([]);
+  });
+});
+
 describe('CLI: resume, cancel og publish', () => {
   it('leverandørfeil i review kan gjenopptas fra lagret steg', async () => {
     world.setResponses({
@@ -550,6 +765,34 @@ describe('CLI som egen prosess', () => {
       }
     );
     expect((JSON.parse(stdout) as Json).phase).toBe('pr_created');
+  });
+
+  it('run-queue avbrutt med Ctrl-C fortsetter med samme kommando', async () => {
+    const slow = { ...(happyResponses()['codex:implement'] as object), sleepMs: 30_000 };
+    world.setResponses({ ...happyResponses(), 'codex:implement': slow });
+    const files = ['int-a', 'int-b'].map((id) => world.contractFile(e2eContract(id)));
+    const args = ['run-queue', '--unsafe-host', '--tasks', ...files];
+    const child = spawn(process.execPath, ['--import', 'tsx', entry, ...args], {
+      cwd: PKG_ROOT,
+      env: { ...process.env, ...world.env },
+      stdio: 'ignore',
+    });
+    const exited = new Promise<void>((done) => child.on('exit', () => done()));
+    await expect
+      .poll(() => world.calls().some((c) => c.key === 'codex:implement'), { timeout: 20_000 })
+      .toBe(true);
+    child.kill('SIGINT');
+    await exited;
+
+    world.setResponses(happyResponses());
+    const again = await cli(...args);
+    expect(again.code, again.stderr).toBe(0);
+    expect((again.json as Json).tasks.map((t: Json) => [t.outcome, t.resumed])).toEqual([
+      ['pr_created', true],
+      ['pr_created', false],
+    ]);
+    // Planen fra den avbrutte kjøringen er lagret og lages ikke på nytt for int-a.
+    expect(world.calls().filter((c) => c.key === 'claude:plan')).toHaveLength(1);
   });
 
   it('en forventet feil gir exit 1 og melding på stderr', async () => {
