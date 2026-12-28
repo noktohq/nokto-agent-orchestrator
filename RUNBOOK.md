@@ -253,18 +253,23 @@ Usage is stored in the task state (`usage`, `activeMs`) and in the audit log (`p
 
 `.github/workflows/e2e-smoke.yml` runs `scripts/e2eSmoke.ts` every Monday at 06:17 UTC and on demand (Actions → E2E smoke → Run workflow). It gives the orchestrator a one-file task in a test repository (`e2e/smoke-<run id>.md` with one fixed line) and runs it with the real CLIs in the sandbox and with gitleaks required. It then checks the result through the GitHub API: the PR is open and not merged, its head is the agent branch and its base the base branch, and it changes exactly that one file with exactly that line. Finally it closes the PR and deletes the agent branch. The audit trail is uploaded as an artifact and kept for 14 days.
 
-The job is skipped until the repository variable `E2E_REPO` is set.
+Manual runs have the input `scenario`. `all` (the default) adds two checks:
+
+- **Gemini**: one real review of a fixed diff with an obvious bug, with the adapter and JSON schema the orchestrator uses. Gemini must reject it.
+- **Scope**: a task that also asks for a file outside `allowedPaths`. The change must be stopped, the audit trail must name the file, and the test repository must have no PR, no agent branch and an unchanged base branch afterwards. `outcome` is `stopped_in_plan` or `stopped_in_change`. `not_attempted` means that the model kept to the scope by itself, so the run says nothing about the guard.
+
+The weekly run is always `smoke`, and it is off until the repository variable `E2E_REPO` is set. Manual runs use `noktohq/nokto-e2e-test` when the variable is missing.
 
 Setup, once:
 
 1. Create a test repository. It must be public unless the account has a paid GitHub plan: without one, GitHub offers no rulesets or branch protection in private repositories, and step 2 is not possible. The repository holds only the test command and the test PRs, no secrets. Copy `e2e/test-repo/scripts/e2e-check.mjs` from this repository to `scripts/e2e-check.mjs` on its base branch. This is the task's test command.
 2. Protect the base branch as in [Base-branch protection](#base-branch-protection). Without protection the smoke test stops before planning.
 3. Create a fine-grained token for the test repository only, with Contents, Pull requests and Issues set to read and write. Its owner must not be on the ruleset's bypass list.
-4. In this repository: Settings → Environments → New environment `e2e-smoke`, with the secrets `E2E_GITHUB_TOKEN` (the token), `E2E_ANTHROPIC_API_KEY` and `E2E_OPENAI_API_KEY`.
-5. Settings → Secrets and variables → Actions → Variables: `E2E_REPO` = `owner/name`. Optional: `E2E_BASE_BRANCH` (default `main`) and `E2E_MAX_COST_USD` (default 1, at most 5).
+4. In this repository: Settings → Environments → New environment `e2e-smoke`, with the secrets `E2E_GITHUB_TOKEN` (the token), `E2E_ANTHROPIC_API_KEY` and `E2E_OPENAI_API_KEY`, plus `E2E_GEMINI_API_KEY` for `all`.
+5. For the weekly run: Settings → Secrets and variables → Actions → Variables: `E2E_REPO` = `owner/name`. Optional: `E2E_BASE_BRANCH` (default `main`) and `E2E_MAX_COST_USD` (default 1, at most 5).
 6. Run the workflow once by hand and check the summary.
 
-Cost: each run makes paid calls. `E2E_MAX_COST_USD` caps the Claude calls (planning and review). The workflow sets no Codex price, so the Codex calls (implementation or secondary review) are not covered by the cap. They are limited by `AGENT_CODEX_TIMEOUT_SEC` and the size of the task. When Codex cannot write in the sandbox, Claude implements and Codex does the secondary review.
+Cost: each run makes paid calls. One limit covers the whole run: `max_cost_usd` (default 5) for manual runs, `E2E_MAX_COST_USD` for the weekly run. Codex and Gemini do not report cost. They are counted after each call with the prices in the workflow, which the variables `E2E_CODEX_PRICE_USD_PER_MTOK` and `E2E_GEMINI_PRICE_USD_PER_MTOK` override, so the last call can go somewhat over the limit. The Codex price is a high estimate, not a confirmed price. When Codex cannot write in the sandbox, Claude implements and Codex does the secondary review.
 
 Without paid calls the same script runs against fake agents and a fake GitHub in `tests/scripts/e2eSmoke.test.ts`. To run it by hand against a clone with push access:
 
