@@ -30,6 +30,31 @@ decisions_needed:
     brukernavnerom og mount, altså en større kjerneflate for agenten. Uten den implementerer Claude, og Codex
     gjennomgår'
 done:
+  - what: 'eslint 10.17.0 (var 9.39.5). Reglene i eslint.config.mjs er uendret'
+    at: '2026-12-28'
+    evidence: 'På Node 22.13.0: vitest 687 bestått, 30 hoppet over; lint, format:check, typecheck, check:site,
+      test:counts, bygg og pnpm audit --prod grønne'
+  - what: 'Node.js 22.13 er minstekravet (var 22.12): package.json, README og docs/utviklere. eslint 10 krever det'
+    at: '2026-12-28'
+    evidence: 'På Node 22.13.0: vitest 687 bestått, 30 hoppet over; lint, format:check, typecheck, check:site,
+      test:counts, bygg og pnpm audit --prod grønne'
+  - what: 'typescript 6.0.3 (var 5.9.3), låst til ~6.0. typescript 7 er ikke tatt: @typescript-eslint 8.77.0
+      støtter bare versjoner under 6.1'
+    at: '2026-12-28'
+    evidence: 'dist/ er identisk med bygget fra 5.9.3. På Node 22.12.0: vitest 687 bestått, 30 hoppet over; lint,
+      format:check, typecheck, check:site, test:counts, bygg og pnpm audit --prod grønne'
+  - what: 'vite 8.4.6 (var 6.4.6), brukt av vitest. Konfigurasjonen er uendret'
+    at: '2026-12-28'
+    evidence: 'På Node 22.12.0: vitest 687 bestått, 30 hoppet over, linjedekning 91,45 %; lint, format:check,
+      typecheck, check:site, test:counts, bygg og pnpm audit --prod grønne'
+  - what: 'vitest og @vitest/coverage-v8 5.1.2 (var 4.1.12). Tester, konfigurasjon og dekningskrav er uendret'
+    at: '2026-12-28'
+    evidence: 'På Node 22.12.0: vitest 687 bestått, 30 hoppet over, linjedekning 91,44 %; lint, format:check,
+      typecheck, check:site, test:counts, bygg og pnpm audit --prod grønne'
+  - what: '@types/node 22.12.0 (var 20.19), låst til ~22.12 så typene ikke tilbyr API-er som mangler i Node 22.12'
+    at: '2026-12-28'
+    evidence: 'På Node 22.12.0: vitest 687 bestått, 30 hoppet over; lint, format:check, typecheck, check:site,
+      test:counts, bygg og pnpm audit --prod grønne'
   - what: 'Cloud Run-siden: påstanden om bruk i produksjon er fjernet fra bunnteksten, av samme grunn som i README.
       Ikke rullet ut'
     at: '2026-12-28'
@@ -49,10 +74,6 @@ done:
     evidence: 'På Node 22.12.0 lokalt: vitest 687 bestått, 30 hoppet over; lint, format:check, typecheck,
       check:site, test:counts, bygg og pnpm audit --prod grønne; deploy/cloudrun/server.js svarer 200 på / og
       /healthz. Ikke kontrollert: bygging av Cloud Run-imaget'
-  - what: 'eslint 10.17.0 (var 9.39.5). Reglene i eslint.config.mjs er uendret'
-    at: '2026-12-28'
-    evidence: 'På Node 22.13.0: vitest 687 bestått, 30 hoppet over; lint, format:check, typecheck, check:site,
-      test:counts, bygg og pnpm audit --prod grønne'
   - what: 'Nettsiden spisset: heroen fyller skjermen og viser kode som faller gjennom kontrollene og stopper til den
       besøkende trykker «Godkjenn»; kortere tekster, regnestykke med glidere og egen flate for integrasjoner.
       Manglende mellomrom rundt «AI-en» er rettet, og check:site stopper samme feil'
@@ -282,7 +303,7 @@ milestones:
     date: '2026-12-22'
     evidence: 'PR #18, merge-commit 312f58c på main'
 environment:
-  runtime: Node 22.12+, pnpm 9; Docker og sandbox-image med claude og codex (sandbox/Dockerfile); gitleaks 8
+  runtime: Node 22.13+, pnpm 9; Docker og sandbox-image med claude og codex (sandbox/Dockerfile); gitleaks 8
     valgfritt (AGENT_GITLEAKS); GEMINI_API_KEY valgfritt; claude/codex på verten bare med --unsafe-host
   deploy: CLI/MCP-prosess lokalt; deploy/cloudrun for endepunkt
   url: null
