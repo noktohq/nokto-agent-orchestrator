@@ -327,6 +327,50 @@ async function probeAgentVersion(
   return res.ok ? (res.stdout.trim().split('\n')[0] ?? null) : null;
 }
 
+/** Feil fra Codex når dens egen Linux-sandbox (bubblewrap) ikke kan opprette navnerom. */
+const CODEX_SANDBOX_ERROR_RE = /bwrap|bubblewrap/i;
+
+/**
+ * Årsaken til at Codex ikke kan kjøre kommandoer eller skrive filer i containeren, ellers null.
+ *
+ * Codex starter hver kommando og filendring under bubblewrap, som trenger brukernavnerom.
+ * Dockers standard seccomp-profil blokkerer dem. Da svarer modellen med exit 0 uten å ha endret
+ * noe, etter et betalt kall. `codex sandbox` prøver det samme uten modell og nett.
+ *
+ * Bare en gjenkjent sandboxfeil blokkerer. En annen feil (for eksempel en CLI-versjon uten
+ * underkommandoen) sier ingenting om skriving, og stopper ikke Codex.
+ */
+async function probeCodexWriteBlocker(
+  settings: SandboxSettings,
+  user: string,
+  labels: Record<string, string>
+): Promise<string | null> {
+  const args = buildContainerArgv({
+    name: `nokto-probe-codex-write-${randomBytes(4).toString('hex')}`,
+    image: settings.image,
+    user,
+    network: 'none',
+    workdir: '/tmp',
+    mounts: [],
+    env: { HOME: CONTAINER_HOME },
+    passEnv: [],
+    labels,
+    pidsLimit: 64,
+    command: ['codex', 'sandbox', '-c', 'sandbox_mode="workspace-write"', '--', 'true'],
+    stdin: false,
+  });
+  const res = await docker(settings.dockerBin, args, 60_000);
+  return codexWriteBlocker(res);
+}
+
+/** Tolker resultatet av `codex sandbox`. Eksportert for test. */
+export function codexWriteBlocker(res: { ok: boolean; stderr: string }): string | null {
+  if (res.ok) return null;
+  const line = res.stderr.split('\n').find((l) => CODEX_SANDBOX_ERROR_RE.test(l));
+  if (line === undefined) return null;
+  return `Codex kan ikke endre filer i containeren: Codex sin egen Linux-sandbox starter ikke (${line.trim().slice(0, 200)}). Codex kan fortsatt gjennomgå kode. Bruk claude som implementerer (constraints.allowedImplementers).`;
+}
+
 /** Fjerner et nettverk; containere som fortsatt er koblet til, kobles fra først. */
 async function removeNetwork(bin: string, network: string): Promise<void> {
   if ((await docker(bin, ['network', 'rm', network], 30_000)).ok) return;
@@ -353,6 +397,8 @@ export class DockerSandbox implements Runner {
   private closed = false;
   private agents: Set<AgentCli> | null = null;
   private versions: Partial<Record<AgentCli, Promise<string | null>>> = {};
+  /** Resultatet av skriveproben for Codex, kjørt høyst én gang per sandbox. */
+  private codexWrite: Promise<string | null> | undefined;
 
   private constructor(
     private readonly settings: SandboxSettings,
@@ -511,6 +557,15 @@ export class DockerSandbox implements Runner {
     return probe;
   }
 
+  /** Probet én gang per sandbox. Claude har ingen egen sandbox som kan stoppe skriving. */
+  async writeBlocker(cli: AgentCli): Promise<string | null> {
+    if (cli !== 'codex') return null;
+    this.codexWrite ??= probeCodexWriteBlocker(this.settings, this.user, this.labels()).catch(
+      () => null
+    );
+    return this.codexWrite;
+  }
+
   async exec(req: RunnerExecRequest): Promise<ProviderInvocationResult> {
     if (this.closed) throw new SandboxUnavailableError('Sandboxen er stengt.');
     if (req.purpose === 'verify') {
@@ -584,6 +639,8 @@ export interface SandboxReport {
   imagePresent: boolean;
   allowHosts: string[];
   agents: Record<AgentCli, string | null>;
+  /** Hvorfor Codex ikke kan implementere i sandboxen, eller null når ingenting er kjent. */
+  codexWriteBlocker: string | null;
   detail: string;
 }
 
@@ -600,6 +657,7 @@ export async function inspectSandbox(env: NodeJS.ProcessEnv = process.env): Prom
       imagePresent: false,
       allowHosts: [],
       agents: { claude: null, codex: null },
+      codexWriteBlocker: null,
       detail: err instanceof Error ? err.message : String(err),
     };
   }
@@ -610,6 +668,7 @@ export async function inspectSandbox(env: NodeJS.ProcessEnv = process.env): Prom
     imagePresent: false,
     allowHosts: settings.allowHosts,
     agents: { claude: null, codex: null },
+    codexWriteBlocker: null,
     detail: '',
   };
   try {
@@ -629,10 +688,15 @@ export async function inspectSandbox(env: NodeJS.ProcessEnv = process.env): Prom
   for (const cli of ['claude', 'codex'] as const) {
     report.agents[cli] = await probeAgentVersion(settings, user, cli, { [LABEL_SANDBOX]: '1' });
   }
+  if (report.agents.codex !== null) {
+    report.codexWriteBlocker = await probeCodexWriteBlocker(settings, user, {
+      [LABEL_SANDBOX]: '1',
+    });
+  }
   report.available = true;
   report.detail =
     report.agents.claude === null && report.agents.codex === null
       ? 'Imaget har verken claude eller codex: implementering i sandbox vil feile.'
-      : 'ok';
+      : (report.codexWriteBlocker ?? 'ok');
   return report;
 }

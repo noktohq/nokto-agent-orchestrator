@@ -16,7 +16,10 @@ import type { TaskContract } from '../../src/types.js';
  */
 vi.mock('../../src/orchestrator/planner.js', () => ({ planTask: vi.fn() }));
 vi.mock('../../src/orchestrator/validator.js', () => ({ validatePlan: vi.fn() }));
-vi.mock('../../src/orchestrator/implementer.js', () => ({ implementTask: vi.fn() }));
+vi.mock('../../src/orchestrator/implementer.js', () => ({
+  assertImplementerUsable: vi.fn(),
+  implementTask: vi.fn(),
+}));
 vi.mock('../../src/orchestrator/reviewer.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/orchestrator/reviewer.js')>()),
   reviewCode: vi.fn(),

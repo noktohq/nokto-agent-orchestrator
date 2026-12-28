@@ -57,6 +57,57 @@ export function buildImplementationPrompt(
 }
 
 /**
+ * De tillatte implementererne som kan brukes der runneren kjører, i prioritert rekkefølge, og
+ * hvorfor de andre ikke kan det. Gjør ingen modellkall.
+ */
+export async function usableImplementers(
+  ctx: CallContext,
+  contract: TaskContract
+): Promise<{ usable: ImplementerName[]; skipped: { name: ImplementerName; reason: string }[] }> {
+  if (!ctx.runner) throw new Error('Implementering krever en runner.');
+  const available = await availableProviders(ctx.config, ctx.runner);
+  const usable: ImplementerName[] = [];
+  const skipped: { name: ImplementerName; reason: string }[] = [];
+  for (const name of contract.constraints.allowedImplementers) {
+    if (!available.has(name) || !getProvider(name, ctx.config).canWrite) {
+      skipped.push({ name, reason: 'CLI-en finnes ikke der agentene kjører.' });
+      continue;
+    }
+    const blocker = (await ctx.runner.writeBlocker?.(name)) ?? null;
+    if (blocker === null) usable.push(name);
+    else skipped.push({ name, reason: blocker });
+  }
+  return { usable, skipped };
+}
+
+function noImplementerError(
+  ctx: CallContext,
+  contract: TaskContract,
+  skipped: readonly string[]
+): NoImplementerAvailableError {
+  return new NoImplementerAvailableError(
+    `Ingen av de tillatte implementeringsleverandørene (${contract.constraints.allowedImplementers.join(', ')}) kan brukes ${ctx.runner?.kind === 'docker' ? 'i sandbox-imaget' : 'på verten'}${skipped.length > 0 ? ` (${skipped.join('; ')})` : ''}. Kjør "doctor" for detaljer.`
+  );
+}
+
+/**
+ * Stopper før planleggingen, som koster penger, når ingen av de tillatte implementererne kan
+ * brukes. Kaster NoImplementerAvailableError.
+ */
+export async function assertImplementerUsable(
+  ctx: CallContext,
+  contract: TaskContract
+): Promise<void> {
+  const { usable, skipped } = await usableImplementers(ctx, contract);
+  if (usable.length > 0) return;
+  throw noImplementerError(
+    ctx,
+    contract,
+    skipped.map((s) => `${s.name}: ${s.reason}`)
+  );
+}
+
+/**
  * Implementering, steg 4. Går gjennom contract.constraints.allowedImplementers i
  * prioritert rekkefølge og bruker første leverandør som finnes i runneren (Docker-sandboxen,
  * eller verten med --unsafe-host) og kan skrive. Kan en leverandør likevel ikke startes,
@@ -70,13 +121,15 @@ export async function implementTask(
   worktreePath: string,
   feedback?: string
 ): Promise<ImplementationOutcome> {
-  if (!ctx.runner) throw new Error('Implementering krever en runner.');
-  const available = await availableProviders(ctx.config, ctx.runner);
+  const candidates = await usableImplementers(ctx, contract);
   const prompt = buildImplementationPrompt(contract, plan, feedback);
   const skipped: string[] = [];
+  for (const { name, reason } of candidates.skipped) {
+    skipped.push(`${name}: ${reason}`);
+    ctx.audit?.record('implementer_unavailable', ctx.taskId, { implementer: name, reason });
+  }
 
-  for (const candidate of contract.constraints.allowedImplementers) {
-    if (!available.has(candidate) || !getProvider(candidate, ctx.config).canWrite) continue;
+  for (const candidate of candidates.usable) {
     const res = await callProvider(ctx, candidate, {
       role: 'implement',
       prompt,
@@ -99,7 +152,5 @@ export async function implementTask(
     };
   }
 
-  throw new NoImplementerAvailableError(
-    `Ingen av de tillatte implementeringsleverandørene (${contract.constraints.allowedImplementers.join(', ')}) kan brukes ${ctx.runner.kind === 'docker' ? 'i sandbox-imaget' : 'på verten'}${skipped.length > 0 ? ` (${skipped.join('; ')})` : ''}. Kjør "doctor" for detaljer.`
-  );
+  throw noImplementerError(ctx, contract, skipped);
 }

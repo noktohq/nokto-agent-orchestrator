@@ -22,7 +22,10 @@ vi.mock('../../src/orchestrator/worktree.js', async (importOriginal) => ({
   attachWorktree: vi.fn(),
   worktreeHead: vi.fn(),
 }));
-vi.mock('../../src/orchestrator/implementer.js', () => ({ implementTask: vi.fn() }));
+vi.mock('../../src/orchestrator/implementer.js', () => ({
+  assertImplementerUsable: vi.fn(),
+  implementTask: vi.fn(),
+}));
 vi.mock('../../src/orchestrator/reviewer.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/orchestrator/reviewer.js')>()),
   reviewCode: vi.fn(),

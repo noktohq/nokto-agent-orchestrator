@@ -2,6 +2,18 @@
 
 Version numbers follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Fixed
+
+- **Codex as implementer in the Docker sandbox no longer ends in a paid call without changes.** Docker's default seccomp profile blocks the user namespace that Codex's own sandbox needs, so Codex cannot change files there. This affects every 2.0.0 task that uses Codex as implementer, which is the default. The orchestrator now detects it without a model call, uses the next provider in `constraints.allowedImplementers`, and stops before planning when there is none. Set `allowedImplementers: [codex, claude]` or `[claude]`.
+- `run` stops before the paid planning calls when no allowed implementer is installed. It used to stop after them.
+
+### Added
+
+- `doctor` and `agent_doctor` report `sandbox.codexWriteBlocker`.
+- The E2E smoke test also allows Claude as implementer, so Claude and Codex are both called when Codex can only review.
+
 ## 2.0.0 – 2026-12-27
 
 This version contains the P0 and P1 work after the December 2026 audit. What remains open is listed under [Known limitations](SECURITY.md#known-limitations).
