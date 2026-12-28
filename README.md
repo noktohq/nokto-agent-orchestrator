@@ -2,11 +2,15 @@
 
 # nokto-agent-orchestrator
 
+**AI writes the code. A person decides.**
+
+[![CI](https://github.com/noktohq/nokto-agent-orchestrator/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/noktohq/nokto-agent-orchestrator/actions/workflows/ci.yml)
+
 Orchestrates Claude Code, OpenAI Codex, and Google Gemini in a controlled delivery workflow for code changes submitted through pull requests.
 
 Each task is planned, validated, implemented in an isolated Git worktree, reviewed independently, and verified against the task's own test commands. Changes are never merged automatically.
 
-The system is built and used in production by [Nokto](https://nokto.no). Missing providers are reported as unavailable, failing tests stop the run when `testRequirements.mustPass` is true (the default), and model output that cannot be parsed is treated as an error.
+Missing providers are reported as unavailable, failing tests stop the run when `testRequirements.mustPass` is true (the default), and model output that cannot be parsed is treated as an error.
 
 ## Guarantees and non-guarantees
 
@@ -565,6 +569,10 @@ See [RUNBOOK.md](RUNBOOK.md) for:
 - releases
 
 Changes per version, with upgrade steps, are in [CHANGELOG.md](CHANGELOG.md).
+
+## Need this in your business?
+
+**[Tell me what you want to automate →](https://nokto.no/en/kontakt/?fra=github-agent-orchestrator#kontaktForm)**
 
 ## License
 

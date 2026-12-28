@@ -30,6 +30,10 @@ decisions_needed:
     brukernavnerom og mount, altså en større kjerneflate for agenten. Uten den implementerer Claude, og Codex
     gjennomgår'
 done:
+  - what: 'README med problemet først og kontaktlenke. Påstanden om bruk i produksjon er fjernet, fordi
+      TESTRAPPORT.md sier at hele kjeden ikke er kjørt med ekte modeller'
+    at: '2026-12-28'
+    evidence: README.md, README.no.md
   - what: 'Nettsiden spisset: heroen fyller skjermen og viser kode som faller gjennom kontrollene og stopper til den
       besøkende trykker «Godkjenn»; kortere tekster, regnestykke med glidere og egen flate for integrasjoner.
       Manglende mellomrom rundt «AI-en» er rettet, og check:site stopper samme feil'
