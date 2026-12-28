@@ -35,7 +35,8 @@ done:
       modeller'
     at: '2026-12-28'
     evidence: 'PR #34, tag v2.1.0 på bf7820d med grønn CI (validate, cli-contract, sandbox, security); installasjon
-      fra taggen med npm 11 gir nokto-agent --version = 2.1.0; lenkene i utgivelsen og på siden svarer 200'
+      fra taggen med npm 11 gir nokto-agent --version = 2.1.0; lenkene i utgivelsen og på siden svarer 200,
+      unntatt CI-lenken på siden, som ikke lot seg kontrollere fra testmiljøet (403 i proxyen)'
   - what: 'v2.1.0: oppgavekø med felles kostnadstak og én PR per oppgave, allowedImplementers er som standard
       codex og deretter claude, sjekk av implementerer, uavhengig gjennomgang og nøkler før første betalte kall
       (doctor: readiness), og ny feiltype run_budget_exceeded'
