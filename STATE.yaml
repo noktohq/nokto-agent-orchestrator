@@ -30,6 +30,12 @@ decisions_needed:
     brukernavnerom og mount, altså en større kjerneflate for agenten. Uten den implementerer Claude, og Codex
     gjennomgår'
 done:
+  - what: '@google/genai 3.12.0 (var 2.19.0). API-versjonen er låst til v1beta som før (SDK 3 bruker v1), og
+      automaticContinuation er av, så ett Gemini-kall fortsatt er én betalt forespørsel'
+    at: '2026-12-28'
+    evidence: 'På Node 22.12.0: vitest 687 bestått, 30 hoppet over; lint, format:check, typecheck, check:site,
+      test:counts, bygg og pnpm audit --prod grønne; den ekte SDK-en kjørt mot en falsk fetch; CLI og MCP-server
+      røyktestet. Ikke kontrollert: ekte Gemini-kall'
   - what: 'eslint 10.17.0 (var 9.39.5). Reglene i eslint.config.mjs er uendret'
     at: '2026-12-28'
     evidence: 'På Node 22.13.0: vitest 687 bestått, 30 hoppet over; lint, format:check, typecheck, check:site,

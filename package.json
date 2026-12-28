@@ -31,7 +31,7 @@
     "mcp": "tsx src/mcp/server.ts"
   },
   "dependencies": {
-    "@google/genai": "^2.19.0",
+    "@google/genai": "^3.12.0",
     "@modelcontextprotocol/sdk": "^1.32.3",
     "commander": "^15.1.0",
     "js-yaml": "^4.3.2",

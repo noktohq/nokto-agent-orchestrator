@@ -8,6 +8,7 @@ interface GenerateContentRequest {
     abortSignal?: AbortSignal;
     responseMimeType?: string;
     responseJsonSchema?: unknown;
+    automaticContinuation?: boolean;
   };
 }
 
@@ -23,12 +24,12 @@ interface FakeResponse {
 }
 
 const generateContentMock = vi.fn<(req: GenerateContentRequest) => Promise<FakeResponse>>();
-const constructorOptions: Array<{ apiKey?: string }> = [];
+const constructorOptions: Array<{ apiKey?: string; apiVersion?: string }> = [];
 
 vi.mock('@google/genai', () => ({
   GoogleGenAI: class {
     readonly models = { generateContent: generateContentMock };
-    constructor(options: { apiKey?: string }) {
+    constructor(options: { apiKey?: string; apiVersion?: string }) {
       constructorOptions.push(options);
     }
   },
@@ -67,11 +68,13 @@ describe('GeminiProvider', () => {
     expect(res.model).toBe('gemini-test-001');
     expect(res.costUsd).toBeNull();
     expect(constructorOptions[0]?.apiKey).toBe(KEY);
+    expect(constructorOptions[0]?.apiVersion).toBe('v1beta');
     const req = generateContentMock.mock.calls[0]?.[0];
     expect(req?.model).toBe('gemini-test');
     expect(req?.contents).toBe('se over diffen');
     expect(req?.config?.responseMimeType).toBe('application/json');
     expect(req?.config?.responseJsonSchema).toBe(schema);
+    expect(req?.config?.automaticContinuation).toBe(false);
   });
 
   it('P1-2: tankene er output, og med pris beregnes kostnaden', async () => {
