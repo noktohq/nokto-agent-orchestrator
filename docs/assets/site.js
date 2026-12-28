@@ -1,7 +1,9 @@
-/* Det simulerte eksempelet og regnestykket. Ingen nettverkskall, ingen lagring. */
+/* Strømmen i heroen, det simulerte eksempelet og regnestykket. Ingen nettverkskall, ingen lagring. */
 (() => {
   'use strict';
 
+  const port = document.querySelector('[data-port]');
+  if (port) startPort(port);
   const demo = document.querySelector('[data-demo]');
   if (demo) startDemo(demo);
   const regn = document.querySelector('[data-regn]');
@@ -97,13 +99,13 @@
       })
     );
     const linje = rot.querySelector('.stopplinje');
-    const linjetekst = linje.textContent;
+    const linjetekst = linje.textContent.trim();
     const status = rot.querySelector('.dere-status');
     const utdyping = rot.querySelector('.dere-tekst');
     const knapper = rot.querySelector('[data-knapper]');
     const igjen = rot.querySelector('[data-igjen]');
     let tidtaker = 0;
-    let valgt = 'bra';
+    let valgt = 'utenfor';
 
     function sett(navn, verdi, tekst) {
       const f = felt[navn];
@@ -200,7 +202,7 @@
     });
 
     rot.querySelector('[data-valg]').hidden = false;
-    rot.querySelector('input[value="bra"]').checked = true;
+    rot.querySelector('input[value="utenfor"]').checked = true;
     for (const s of STEG) sett(s, 'venter');
     if ('IntersectionObserver' in window) {
       const syn = new IntersectionObserver(
@@ -219,26 +221,313 @@
 
   function startRegn(rot) {
     const UKER = 46;
-    const sum = rot.querySelector('.sum');
-    const time = rot.querySelector('[data-time]');
     const tall = new Intl.NumberFormat('nb-NO', { maximumFractionDigits: 0 });
+    const rolig = matchMedia('(prefers-reduced-motion: reduce)');
     const felt = [...rot.querySelectorAll('input')];
+    const stort = rot.querySelector('.sum-tall');
+    const svar = rot.querySelector('output');
+    let vist = 0;
+    let bilde = 0;
+    let lesOpp = 0;
+
+    function skriv(verdi) {
+      vist = verdi;
+      stort.textContent = tall.format(Math.round(verdi / 100) * 100);
+    }
 
     function regnUt() {
-      const verdier = felt.map((f) => {
-        const ok = f.value !== '' && f.validity.valid;
-        f.setAttribute('aria-invalid', String(!ok));
-        return ok ? f.valueAsNumber : NaN;
-      });
-      const [antall, timer, kostnad] = verdier;
-      const arlig = antall * timer * kostnad * UKER;
-      sum.textContent = Number.isFinite(arlig) ? `${tall.format(arlig)} kr i året` : '–';
-      time.textContent = Number.isFinite(kostnad)
-        ? `Hver time i uka som flyttes fra én utvikler, utgjør ${tall.format(kostnad * UKER)} kr i året.`
-        : 'Fyll inn alle tre tallene.';
+      for (const f of felt) {
+        f.previousElementSibling.textContent = tall.format(f.valueAsNumber);
+        f.style.setProperty('--fyll', `${((f.value - f.min) / (f.max - f.min)) * 100}%`);
+      }
+      const maal = felt.reduce((produkt, f) => produkt * f.valueAsNumber, UKER);
+      rot.style.setProperty('--tegn', Math.max(7, tall.format(maal).length));
+      clearTimeout(lesOpp);
+      lesOpp = setTimeout(() => {
+        svar.textContent = `Rutinearbeidet koster dere ${tall.format(maal)} kroner i året.`;
+      }, 400);
+      cancelAnimationFrame(bilde);
+      if (rolig.matches) return skriv(maal);
+      const fra = vist;
+      const start = performance.now();
+      const steg = (naa) => {
+        const t = Math.min(1, Math.max(0, naa - start) / 320);
+        skriv(fra + (maal - fra) * (1 - (1 - t) ** 3));
+        if (t < 1) bilde = requestAnimationFrame(steg);
+      };
+      bilde = requestAnimationFrame(steg);
     }
     felt.forEach((f) => f.addEventListener('input', regnUt));
+    vist = felt.reduce((produkt, f) => produkt * f.valueAsNumber, UKER);
     regnUt();
     rot.hidden = false;
+  }
+
+  /*
+   * Heroen: strekene er kodelinjer. De faller gjennom tre kontroller og legger seg oppå linja.
+   * Røde streker er utenfor grensene og kastes ut ved den første. Når det er fullt, står alt stille til den
+   * besøkende trykker «Godkjenn». Hver fylling varer under fem sekunder.
+   */
+  function startPort(rot) {
+    const lerret = rot.querySelector('.strom');
+    const c = lerret.getContext('2d');
+    if (!c) return;
+    const rolig = matchMedia('(prefers-reduced-motion: reduce)');
+    const kontroller = [...rot.querySelectorAll('.porter li')];
+    const liste = rot.querySelector('.porter');
+    const linje = rot.querySelector('.linje');
+    const knapp = rot.querySelector('[data-slipp]');
+    const status = rot.querySelector('.port-status');
+    const tittel = rot.querySelector('.port-tittel');
+    const RAD = 13;
+    const HOYDE = 7;
+    let maal;
+    let streker = [];
+    let igjen = 0;
+    let neste = 0;
+    let glod = 0;
+    let blink = 0;
+    let forrige = 0;
+    let bilde = 0;
+
+    function hoyre(element) {
+      const omraade = document.createRange();
+      omraade.selectNodeContents(element);
+      return omraade.getBoundingClientRect().right;
+    }
+
+    function maalOpp() {
+      const boks = rot.getBoundingClientRect();
+      // Koden får falle til høyre for all teksten, også den under linja.
+      const tekst = Math.max(...[...kontroller.map((k) => k.firstElementChild), tittel].map(hoyre));
+      const kant = (k) => {
+        const etter = parseFloat(getComputedStyle(k, '::after').bottom) || 0;
+        return k.getBoundingClientRect().bottom - boks.top - etter;
+      };
+      const x = tekst - boks.left + 28;
+      const bredde = boks.width - x;
+      const baner = Math.max(3, Math.round(bredde / 74));
+      const [skrevet, kontrollert, testet] = kontroller.map(kant);
+      const stopp = linje.getBoundingClientRect().top - boks.top;
+      maal = {
+        w: boks.width,
+        h: boks.height,
+        // Ligger kontrollene under teksten, starter koden der og ikke oppå teksten.
+        topp: liste.offsetTop > 60 ? liste.getBoundingClientRect().top - boks.top : 0,
+        x,
+        bane: bredde / baner,
+        baner,
+        skrevet,
+        kontrollert,
+        testet,
+        stopp,
+        rader: Math.max(4, Math.floor((stopp - testet - 18) / RAD)),
+      };
+      const tetthet = Math.min(devicePixelRatio || 1, 2);
+      lerret.width = Math.round(boks.width * tetthet);
+      lerret.height = Math.round(boks.height * tetthet);
+      c.setTransform(tetthet, 0, 0, tetthet, 0, 0);
+      rot.style.setProperty('--strom', `${x - 14}px`);
+    }
+
+    function lagStrek(bane, rad, ulovlig) {
+      const full = maal.bane - 12;
+      const deler = [];
+      let x = Math.random() < 0.4 ? full * 0.14 : 0;
+      while (x < full * 0.7) {
+        const w = full * (0.16 + Math.random() * 0.34);
+        deler.push([x, Math.min(w, full - x)]);
+        x += w + 5;
+      }
+      return {
+        x: maal.x + bane * maal.bane,
+        y: maal.topp - 20,
+        vx: 0,
+        vy: 620 + Math.random() * 260,
+        hvile: maal.stopp - 5 - HOYDE - rad * RAD,
+        deler,
+        ulovlig,
+        lys: 0.3,
+        liv: 1,
+        ligger: false,
+      };
+    }
+
+    function plan() {
+      const plasser = [];
+      for (let rad = 0; rad < maal.rader; rad++) {
+        const baner = [...Array(maal.baner).keys()].sort(() => Math.random() - 0.5);
+        for (const bane of baner) plasser.push([bane, rad]);
+      }
+      return plasser;
+    }
+
+    function tegn() {
+      c.clearRect(0, 0, maal.w, maal.h);
+      c.save();
+      c.beginPath();
+      c.rect(0, maal.topp, maal.w, maal.h);
+      c.clip();
+      if (glod > 0.01) {
+        const g = c.createLinearGradient(0, maal.stopp - 90, 0, maal.stopp);
+        g.addColorStop(0, 'rgba(184,224,90,0)');
+        g.addColorStop(1, `rgba(184,224,90,${0.3 * glod})`);
+        c.fillStyle = g;
+        c.fillRect(maal.x - 14, maal.stopp - 90, maal.w, 90);
+      }
+      if (blink > 0.01) {
+        c.fillStyle = `rgba(255,107,107,${blink})`;
+        c.fillRect(maal.x - 14, maal.skrevet - 2, maal.w, 3);
+      }
+      for (const s of streker) {
+        const farge = s.ulovlig ? '255,107,107' : s.fri ? '184,224,90' : '240,255,244';
+        const styrke = s.ulovlig ? s.liv : s.lys * s.liv;
+        if (!s.ligger && s.vy > 200) {
+          c.fillStyle = `rgba(${farge},${0.16 * styrke})`;
+          const hale = Math.min(90, s.vy * 0.09);
+          for (const [x, w] of s.deler) c.fillRect(s.x + x, s.y - hale, w, hale);
+        }
+        c.fillStyle = `rgba(${farge},${styrke})`;
+        for (const [x, w] of s.deler) c.fillRect(s.x + x, s.y, w, HOYDE);
+      }
+      c.restore();
+    }
+
+    function flytt(dt) {
+      glod *= 0.02 ** dt;
+      blink *= 0.01 ** dt;
+      for (const s of streker) {
+        if (s.ligger) continue;
+        if (s.fri) {
+          s.vy += 2600 * dt;
+          s.y += s.vy * dt;
+          s.liv = Math.min(1, 1.25 * (1 - (s.y - maal.stopp) / 120));
+          continue;
+        }
+        if (s.kastet) {
+          s.x += s.vx * dt;
+          s.vy += 900 * dt;
+          s.y += s.vy * dt;
+          s.liv -= 1.9 * dt;
+          continue;
+        }
+        s.y += s.vy * dt;
+        if (s.ulovlig && s.y > maal.skrevet - HOYDE) {
+          s.y = maal.skrevet - HOYDE;
+          s.kastet = true;
+          s.vy = -230;
+          s.vx = 260 + Math.random() * 240;
+          blink = 1;
+        } else if (s.y > maal.testet) s.lys = 1;
+        else if (s.y > maal.kontrollert) s.lys = 0.62;
+        if (s.y >= s.hvile && s.vy > 0) {
+          s.y = s.hvile;
+          s.lys = 1;
+          glod = Math.min(1, glod + 0.22);
+          if (s.spratt) s.ligger = true;
+          s.spratt = true;
+          s.vy = -120;
+        } else if (s.spratt) s.vy += 1700 * dt;
+      }
+      streker = streker.filter((s) => s.y < maal.h + 40 && s.liv > 0 && s.x < maal.w + 40);
+    }
+
+    let ko = [];
+    function kjor(naa) {
+      const dt = Math.min(0.04, Math.max(0, naa - forrige) / 1000);
+      forrige = naa;
+      neste -= dt;
+      while (neste <= 0 && ko.length > 0) {
+        const [bane, rad] = ko.shift();
+        streker.push(lagStrek(bane, rad, false));
+        if (Math.random() < 0.09) {
+          streker.push(lagStrek(Math.floor(Math.random() * maal.baner), 0, true));
+        }
+        neste += 2.7 / igjen;
+      }
+      flytt(dt);
+      tegn();
+      const slipper = rot.dataset.tilstand === 'slipper';
+      const iRo = streker.every((s) => s.ligger) && glod < 0.02 && blink < 0.02;
+      if (slipper && streker.length === 0) return fyll();
+      if (!slipper && ko.length === 0 && iRo) return vent();
+      bilde = requestAnimationFrame(kjor);
+    }
+
+    function vent() {
+      rot.dataset.tilstand = 'venter';
+      status.textContent = 'Venter på deg.';
+      knapp.setAttribute('aria-disabled', 'false');
+      tegn();
+    }
+
+    function fyllMedEnGang() {
+      streker = plan().map(([bane, rad]) => {
+        const s = lagStrek(bane, rad, false);
+        return { ...s, y: s.hvile, lys: 1, ligger: true };
+      });
+      ko = [];
+      glod = 0;
+      blink = 0;
+      vent();
+    }
+
+    function fyll() {
+      cancelAnimationFrame(bilde);
+      if (rolig.matches) return fyllMedEnGang();
+      rot.dataset.tilstand = 'faller';
+      knapp.setAttribute('aria-disabled', 'true');
+      if (!rot.dataset.sluppet) status.textContent = 'AI-en arbeider.';
+      streker = [];
+      ko = plan();
+      igjen = ko.length;
+      neste = 0;
+      forrige = performance.now();
+      bilde = requestAnimationFrame(kjor);
+    }
+
+    knapp.addEventListener('click', () => {
+      if (rot.dataset.tilstand !== 'venter') return;
+      rot.dataset.sluppet = 'ja';
+      status.textContent = 'Godkjent av deg.';
+      if (rolig.matches) return;
+      rot.dataset.tilstand = 'slipper';
+      knapp.setAttribute('aria-disabled', 'true');
+      for (const s of streker) {
+        s.ligger = false;
+        s.fri = true;
+        s.vy = Math.random() * 160;
+      }
+      forrige = performance.now();
+      bilde = requestAnimationFrame(kjor);
+    });
+
+    knapp.hidden = false;
+    knapp.setAttribute('aria-disabled', 'true');
+    maalOpp();
+    new ResizeObserver(() => {
+      const forBredde = maal.w;
+      const forStopp = maal.stopp;
+      const forHoyde = maal.h;
+      const boks = rot.getBoundingClientRect();
+      if (Math.abs(boks.width - forBredde) < 1 && Math.abs(boks.height - forHoyde) < 1) return;
+      maalOpp();
+      if (Math.abs(maal.w - forBredde) >= 1) {
+        cancelAnimationFrame(bilde);
+        return fyllMedEnGang();
+      }
+      // Bare høyden er endret, for eksempel fordi statusteksten brytes. Da fortsetter løpet.
+      for (const strek of streker) {
+        strek.y += maal.stopp - forStopp;
+        strek.hvile += maal.stopp - forStopp;
+      }
+      tegn();
+    }).observe(rot);
+    const start = () => {
+      maalOpp();
+      fyll();
+    };
+    if (document.fonts?.ready) document.fonts.ready.then(start);
+    else start();
   }
 })();
