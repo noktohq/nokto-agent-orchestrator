@@ -30,6 +30,10 @@ decisions_needed:
     brukernavnerom og mount, altså en større kjerneflate for agenten. Uten den implementerer Claude, og Codex
     gjennomgår'
 done:
+  - what: 'eslint 10.17.0 (var 9.39.5). Reglene i eslint.config.mjs er uendret'
+    at: '2026-12-28'
+    evidence: 'På Node 22.13.0: vitest 687 bestått, 30 hoppet over; lint, format:check, typecheck, check:site,
+      test:counts, bygg og pnpm audit --prod grønne'
   - what: 'Node.js 22.13 er minstekravet (var 22.12): package.json, README og docs/utviklere. eslint 10 krever det'
     at: '2026-12-28'
     evidence: 'På Node 22.13.0: vitest 687 bestått, 30 hoppet over; lint, format:check, typecheck, check:site,
