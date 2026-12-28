@@ -5,6 +5,7 @@
  *
  * - interne lenker, ankere og filer finnes, og hver id er unik
  * - siden laster ingenting fra andre domener
+ * - tekst i flex-beholdere ligger i ett element, så mellomrommene ikke forsvinner
  * - hver «Be om demo» går til kontaktskjemaet på nokto.no med en kilde som begynner med `nao-`
  * - sidene nevner én og samme versjon, og den står i CHANGELOG.md
  * - `?v=` på lokale filer er de åtte første tegnene av filens SHA-256, så en endret fil
@@ -69,6 +70,16 @@ for (const [page, source] of html) {
       if (!checkLocal(page, url) && loads)
         errors.push(`${page}: laster ${url} fra et annet domene`);
     }
+  }
+
+  // Disse elementene er flex-beholdere. Et <span> midt i teksten blir et eget flex-element, og
+  // mellomrommene rundt det forsvinner. Hele teksten må ligge i ett element.
+  const split =
+    /<(?:a|summary|label|p class="stopplinje")(?=[\s>])[^>]*>(?:\s*<input[^>]*>)?([^<]*)<span class="hel"/g;
+  for (const [before = ''] of groups(source, split)) {
+    errors.push(
+      `${page}: teksten «${before.trim()} …» må ligge i ett element for å beholde mellomrommene`
+    );
   }
 
   const sources: string[] = [];

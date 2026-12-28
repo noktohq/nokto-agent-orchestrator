@@ -132,7 +132,7 @@ a {
   border-radius: 4px;
 }
 .wrap {
-  width: min(1180px, 100% - 48px);
+  width: min(clamp(1180px, 72vw, 1600px), 100% - 48px);
   margin-inline: auto;
 }
 .hel {
@@ -299,25 +299,37 @@ section {
 }
 
 /* Hero */
+/* Fyller skjermen under toppmenyen, også stående. Innholdet står midt i. */
 .hero {
-  padding-block: clamp(48px, 3rem + 2vw, 88px) clamp(64px, 4rem + 2vw, 104px);
+  display: grid;
+  align-content: center;
+  min-height: calc(100vh - var(--head));
+  min-height: calc(100svh - var(--head));
+  padding-block: clamp(40px, 6vh, 88px);
   background:
     radial-gradient(60% 70% at 82% 40%, rgba(149, 191, 71, 0.13), transparent 70%), var(--bg-2);
 }
 .hero .wrap {
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.9fr);
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.9fr);
   gap: clamp(40px, 5vw, 80px);
   align-items: center;
 }
-.hero h1 span {
+.hero-tekst {
+  container-type: inline-size;
+}
+/* «Behold kontrollen.» er 7,7 ganger så bred som skriftstørrelsen, så 12,6cqi holder den på én linje. */
+.hero h1 {
+  font-size: min(12.6cqi, 15vh, 7.2rem);
+}
+.hero h1 > span {
   display: block;
 }
 .hero .ingress {
   max-width: 30em;
   margin-top: 26px;
   color: var(--text-2);
-  font-size: clamp(1.125rem, 1.05rem + 0.35vw, 1.3125rem);
+  font-size: clamp(1.1875rem, 1rem + 0.6vw, 1.625rem);
   line-height: 1.5;
 }
 .handling {
@@ -1031,6 +1043,55 @@ tbody th {
   color: var(--text);
 }
 
+/* Høye skjermer: luftigere kort og avstander, så heroen bruker plassen den har. */
+@media (min-width: 561px) and (min-height: 720px) {
+  .hero .ingress {
+    margin-top: clamp(34px, 4.5vh, 48px);
+  }
+  .hero .handling {
+    margin-top: clamp(44px, 5.5vh, 60px);
+  }
+  .hero .btn {
+    min-height: 64px;
+    padding-inline: 36px;
+    font-size: 1.1875rem;
+  }
+  .hero .lop {
+    padding: clamp(32px, 2.6vw, 48px);
+    font-size: 1.1875rem;
+  }
+  .hero .steg {
+    margin-top: clamp(34px, 4.5vh, 48px);
+  }
+  .hero .steg li {
+    padding-bottom: clamp(34px, 5vh, 48px);
+  }
+  .hero .dere {
+    margin-top: clamp(28px, 4vh, 40px);
+  }
+  .hero .stopplinje {
+    font-size: 1.0625rem;
+  }
+  .hero .dere-status {
+    font-size: 1.375rem;
+  }
+}
+/* Stående nettbrett: stable kolonnene i stedet for å la halve skjermen stå tom. */
+@media (orientation: portrait) and (max-width: 1200px) {
+  .hero .wrap {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* Liggende mobil */
+@media (max-height: 480px) {
+  .hero {
+    padding-block: 20px 40px;
+  }
+  .hero .ingress,
+  .hero .handling {
+    margin-top: 18px;
+  }
+}
 @media (max-width: 1060px) {
   .meny {
     display: none;
