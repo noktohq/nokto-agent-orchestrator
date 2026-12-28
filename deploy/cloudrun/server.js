@@ -37,7 +37,7 @@ const PAGE = `<!doctype html>
     <li>Source and reproducible testing instructions: <a href="https://github.com/noktohq/nokto-agent-orchestrator">github.com/noktohq/nokto-agent-orchestrator</a></li>
     <li>Health check: <a href="/healthz">/healthz</a></li>
   </ol>
-  <footer>Built and used in production by Nokto · Public endpoint served from Google Cloud Run · All Things Agentic Hackathon</footer>
+  <footer>Built by Nokto · Public endpoint served from Google Cloud Run · All Things Agentic Hackathon</footer>
 </main>
 </body>
 </html>
