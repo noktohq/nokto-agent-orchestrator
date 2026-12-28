@@ -30,8 +30,7 @@ decisions_needed:
     brukernavnerom og mount, altså en større kjerneflate for agenten. Uten den implementerer Claude, og Codex
     gjennomgår'
 done:
-  - what: '@types/node 22.12.0 (var 20.19), låst til ~22.12 så typene ikke tilbyr API-er som mangler i minstekravet
-      Node 22.12. eslint 10 er ikke tatt: den krever Node 22.13'
+  - what: '@types/node 22.12.0 (var 20.19), låst til ~22.12 så typene ikke tilbyr API-er som mangler i Node 22.12'
     at: '2026-12-28'
     evidence: 'På Node 22.12.0: vitest 687 bestått, 30 hoppet over; lint, format:check, typecheck, check:site,
       test:counts, bygg og pnpm audit --prod grønne'
