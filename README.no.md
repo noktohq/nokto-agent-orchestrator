@@ -186,7 +186,7 @@ pytest
 
 ## Krav
 
-- Node.js 20 eller nyere
+- Node.js 22.12 eller nyere
 - pnpm 9
 - `AGENT_ORCH_REPO_ROOT`: roten av git-repoet orkestratoren arbeider i. En relativ sti tolkes fra arbeidskatalogen. Den har ingen standardverdi: uten den stopper alle kommandoer, også `doctor`
 - Docker, med daemonen på samme vert som orkestratoren, og sandbox-imaget med [`claude`](https://docs.claude.com/claude-code) og [`codex`](https://developers.openai.com/codex) for alle agentroller og verifisering:
@@ -265,7 +265,7 @@ pnpm exec tsx --env-file=.env src/cli.ts doctor
 npm install github:noktohq/nokto-agent-orchestrator
 ```
 
-Dette krever npm 11 (`npm install -g npm@11`). npm 10, som følger med Node.js 20 og 22, stopper med `Cannot read properties of null (reading 'edgesOut')`.
+Dette krever npm 11 (`npm install -g npm@11`). npm 10, som følger med Node.js 22, stopper med `Cannot read properties of null (reading 'edgesOut')`.
 
 `prepare`-scriptet bygger pakken automatisk ved installasjon direkte fra Git.
 

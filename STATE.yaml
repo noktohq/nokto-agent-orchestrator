@@ -39,6 +39,12 @@ done:
       TESTRAPPORT.md sier at hele kjeden ikke er kjørt med ekte modeller'
     at: '2026-12-28'
     evidence: README.md, README.no.md
+  - what: 'Node.js 22.12 er minstekravet (var 20): package.json, CI, e2e-smoke, deploy/cloudrun, README og
+      docs/utviklere. commander 15 krever det, og Node 20 får ikke lenger sikkerhetsoppdateringer'
+    at: '2026-12-28'
+    evidence: 'På Node 22.12.0 lokalt: vitest 687 bestått, 30 hoppet over; lint, format:check, typecheck,
+      check:site, test:counts, bygg og pnpm audit --prod grønne; deploy/cloudrun/server.js svarer 200 på / og
+      /healthz. Ikke kontrollert: bygging av Cloud Run-imaget'
   - what: 'Nettsiden spisset: heroen fyller skjermen og viser kode som faller gjennom kontrollene og stopper til den
       besøkende trykker «Godkjenn»; kortere tekster, regnestykke med glidere og egen flate for integrasjoner.
       Manglende mellomrom rundt «AI-en» er rettet, og check:site stopper samme feil'
@@ -268,7 +274,7 @@ milestones:
     date: '2026-12-22'
     evidence: 'PR #18, merge-commit 312f58c på main'
 environment:
-  runtime: Node 20+, pnpm 9; Docker og sandbox-image med claude og codex (sandbox/Dockerfile); gitleaks 8
+  runtime: Node 22.12+, pnpm 9; Docker og sandbox-image med claude og codex (sandbox/Dockerfile); gitleaks 8
     valgfritt (AGENT_GITLEAKS); GEMINI_API_KEY valgfritt; claude/codex på verten bare med --unsafe-host
   deploy: CLI/MCP-prosess lokalt; deploy/cloudrun for endepunkt
   url: null
