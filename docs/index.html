@@ -3,13 +3,13 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>NOKTO Agent Orchestrator v2.0.0 – Automatisert utvikling</title>
+    <title>NOKTO Agent Orchestrator v2.0.1 – Automatisert utvikling</title>
     <meta
       name="description"
       content="Automatiser programmering, testing og kodegjennomgang med Claude Code, Codex og Gemini. Utvikleren godkjenner endringene."
     />
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="NOKTO Agent Orchestrator v2.0.0" />
+    <meta property="og:title" content="NOKTO Agent Orchestrator v2.0.1" />
     <meta
       property="og:description"
       content="Automatisert programvareutvikling. Tre AI-leverandører. Menneskelig kontroll. 635 beståtte tester i CI på main."
@@ -17,24 +17,24 @@
     <meta property="og:url" content="https://noktohq.github.io/nokto-agent-orchestrator/" />
     <meta
       property="og:image"
-      content="https://noktohq.github.io/nokto-agent-orchestrator/social-preview.png?v=20261228"
+      content="https://noktohq.github.io/nokto-agent-orchestrator/social-preview.png?v=20261228-2"
     />
     <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="1280" />
     <meta property="og:image:height" content="640" />
     <meta
       property="og:image:alt"
-      content="NOKTO Agent Orchestrator v2.0.0. Du bestemmer. 657 tester i v2.0.0, 630 bestått, 91,14 % linjedekning, MIT-lisens. Claude Code, Codex og Gemini."
+      content="NOKTO Agent Orchestrator v2.0.1. Du bestemmer. 663 tester i v2.0.1, 635 bestått, 90,93 % linjedekning, MIT-lisens. Claude Code, Codex og Gemini."
     />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="NOKTO Agent Orchestrator v2.0.0" />
+    <meta name="twitter:title" content="NOKTO Agent Orchestrator v2.0.1" />
     <meta
       name="twitter:image"
-      content="https://noktohq.github.io/nokto-agent-orchestrator/social-preview.png?v=20261228"
+      content="https://noktohq.github.io/nokto-agent-orchestrator/social-preview.png?v=20261228-2"
     />
     <meta
       name="twitter:image:alt"
-      content="NOKTO Agent Orchestrator v2.0.0. Du bestemmer. 657 tester i v2.0.0, 630 bestått, 91,14 % linjedekning, MIT-lisens. Claude Code, Codex og Gemini."
+      content="NOKTO Agent Orchestrator v2.0.1. Du bestemmer. 663 tester i v2.0.1, 635 bestått, 90,93 % linjedekning, MIT-lisens. Claude Code, Codex og Gemini."
     />
     <link rel="icon" href="data:," />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -389,8 +389,8 @@
         <span class="titlebar-path">edin@nokto:~/nokto-agent-orchestrator</span>
         <nav class="titlebar-links">
           <a href="https://github.com/noktohq/nokto-agent-orchestrator">GitHub ↗</a>
-          <a href="https://github.com/noktohq/nokto-agent-orchestrator/releases/tag/v2.0.0"
-            >v2.0.0 ↗</a
+          <a href="https://github.com/noktohq/nokto-agent-orchestrator/releases/tag/v2.0.1"
+            >v2.0.1 ↗</a
           >
         </nav>
       </div>
@@ -416,8 +416,8 @@
             manuelt utviklingsarbeid uten å gi slipp på kontrollen.
           </p>
           <div class="stat-line">
-            <a href="https://github.com/noktohq/nokto-agent-orchestrator/releases/tag/v2.0.0"
-              >v2.0.0</a
+            <a href="https://github.com/noktohq/nokto-agent-orchestrator/releases/tag/v2.0.1"
+              >v2.0.1</a
             ><span class="stat-sep">·</span> <a href="#arbeidsflyt">10 steg</a
             ><span class="stat-sep">·</span> <a href="#testing">635 beståtte tester på main</a
             ><span class="stat-sep">·</span> <a href="#sikkerhet">argv-only exec</a
@@ -636,7 +636,7 @@
             Agentene og testkommandoene kjører i en Docker-sandbox med skrivebeskyttet rotfilsystem
             og nettverk bare til oppgitte verter. <code>--unsafe-host</code> kjører dem på verten i
             stedet, og skrives til auditloggen. Se
-            <a href="https://github.com/noktohq/nokto-agent-orchestrator/blob/v2.0.0/SECURITY.md"
+            <a href="https://github.com/noktohq/nokto-agent-orchestrator/blob/v2.0.1/SECURITY.md"
               >sikkerhetsmodellen og kjente begrensninger</a
             >.
           </p>
@@ -673,7 +673,7 @@ pnpm run build
 docker build -t nokto-agent-sandbox:latest sandbox/
 
 <span class="c"># direkte fra GitHub (krever npm 11, bygger automatisk via prepare-script)</span>
-npm install github:noktohq/nokto-agent-orchestrator#v2.0.0</pre>
+npm install github:noktohq/nokto-agent-orchestrator#v2.0.1</pre>
         </section>
 
         <section id="cli">
@@ -747,7 +747,7 @@ pnpm run lint && pnpm run format:check && pnpm run typecheck && pnpm run test &&
             produksjonsavhengighetssjekk og hemmelighetsskanning på hver push til main og hver pull
             request. Worktree-testene bruker ekte midlertidige Git-repositorier. CLI og MCP testes
             ende til ende mot falske agenter og en falsk GitHub. Den ordinære CI-en gjør ingen
-            betalte kall, og v2.0.0 er ikke kjørt ende til ende med ekte modellkall.
+            betalte kall, og v2.0.1 er ikke kjørt ende til ende med ekte modellkall.
           </p>
         </section>
 
@@ -759,8 +759,8 @@ pnpm run lint && pnpm run format:check && pnpm run typecheck && pnpm run test &&
             <a href="https://github.com/noktohq/nokto-agent-orchestrator"
               >github.com/noktohq/nokto-agent-orchestrator</a
             ><br />
-            <a href="https://github.com/noktohq/nokto-agent-orchestrator/releases/tag/v2.0.0"
-              >Offisiell release v2.0.0</a
+            <a href="https://github.com/noktohq/nokto-agent-orchestrator/releases/tag/v2.0.1"
+              >Offisiell release v2.0.1</a
             ><br />
             <span class="prompt"></span>git clone
             https://github.com/noktohq/nokto-agent-orchestrator.git<span class="caret"></span>
