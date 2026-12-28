@@ -246,7 +246,7 @@ Oppsett, én gang:
 5. Settings → Secrets and variables → Actions → Variables: `E2E_REPO` = `eier/navn`. Valgfritt: `E2E_BASE_BRANCH` (standard `main`) og `E2E_MAX_COST_USD` (standard 1, høyst 5).
 6. Kjør workflowen én gang for hånd og sjekk sammendraget.
 
-Kostnad: hver kjøring gjør betalte kall. `E2E_MAX_COST_USD` begrenser Claude-kallene (planlegging og gjennomgang). Workflowen setter ingen pris for Codex, så Codex-kallene (implementering eller sekundær kontroll) dekkes ikke av grensen. Kan Codex ikke skrive i sandboxen, implementerer Claude, og Codex gjør den sekundære kontrollen. Det begrenses av `AGENT_CODEX_TIMEOUT_SEC` og størrelsen på oppgaven.
+Kostnad: hver kjøring gjør betalte kall. `E2E_MAX_COST_USD` begrenser Claude-kallene (planlegging og gjennomgang). Workflowen setter ingen pris for Codex, så Codex-kallene (implementering eller sekundær kontroll) dekkes ikke av grensen. Kan Codex ikke skrive i sandboxen, implementerer Claude, og Codex gjør den sekundære kontrollen. De begrenses av `AGENT_CODEX_TIMEOUT_SEC` og størrelsen på oppgaven.
 
 Uten betalte kall kjører det samme skriptet mot falske agenter og en falsk GitHub i `tests/scripts/e2eSmoke.test.ts`. For å kjøre det for hånd mot en klon med push-tilgang:
 
@@ -277,11 +277,11 @@ Utgivelser tagges for hånd på `main`. Versjonsnummeret står i `package.json`,
 3. Tagg den flettede commiten:
 
    ```bash
-   git tag -a v2.0.0 -m "v2.0.0" <commit>
+   git tag -a v2.0.1 -m "v2.0.1" <commit>
    ```
 
    ```bash
-   git push origin v2.0.0
+   git push origin v2.0.1
    ```
 
 4. Lag GitHub-utgivelsen fra taggen, med versjonens avsnitt i `CHANGELOG.md` som tekst.

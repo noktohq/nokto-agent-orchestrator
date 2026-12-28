@@ -57,7 +57,7 @@ Se [SECURITY.md](SECURITY.md#known-limitations) for hele listen.
    Det opprettes en separat Git-worktree fra en ny branch med navneformatet `agent/<id>-<forsøk>`. Agentene arbeider aldri direkte i hovedarbeidskopien.
 
 4. **Implementering**
-   Første leverandør i `allowedImplementers` (standard `codex`) som er installert i sandbox-imaget, brukes. En leverandør som ikke kan startes, hoppes over og registreres som `implementer_unavailable`; et kall som feiler, er et mislykket forsøk og prøves ikke på nytt med en annen leverandør. Prompten går til CLI-en på stdin, aldri som argument.
+   Første leverandør i `allowedImplementers` (standard `codex`) som er installert i sandbox-imaget, brukes. En leverandør som ikke kan startes, eller som ikke kan endre filer i sandboxen, hoppes over og registreres som `implementer_unavailable`. Det gjelder Codex under Dockers standard seccomp-profil. Kan ingen tillatt leverandør brukes, stopper `run` før planleggingen; et kall som feiler, er et mislykket forsøk og prøves ikke på nytt med en annen leverandør. Prompten går til CLI-en på stdin, aldri som argument.
    Implementereren kjører i Docker-sandboxen (se [Sikkerhet](#sikkerhet)): bare worktreet er skrivbart, HOME er tom, Git-metadata er skrivebeskyttet uten remotes eller legitimasjon, og all nettverkstrafikk går gjennom en egress-proxy med allowlist for verter. Agenten committer ikke. Orkestratoren kontrollerer at Git-konfigurasjonen er uendret og committer deretter alle endringer i worktreet med fast identitet (`AGENT_COMMIT_NAME`/`AGENT_COMMIT_EMAIL`, standard `nokto-agent`). `--unsafe-host` kjører agentene på verten uten isolasjon og auditeres.
 
 5. **Kodegjennomgang**
