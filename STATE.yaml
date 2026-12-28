@@ -43,6 +43,11 @@ done:
       TESTRAPPORT.md sier at hele kjeden ikke er kjørt med ekte modeller'
     at: '2026-12-28'
     evidence: README.md, README.no.md
+  - what: 'typescript 6.0.3 (var 5.9.3), låst til ~6.0. typescript 7 er ikke tatt: @typescript-eslint 8.77.0
+      støtter bare versjoner under 6.1'
+    at: '2026-12-28'
+    evidence: 'dist/ er identisk med bygget fra 5.9.3. På Node 22.12.0: vitest 687 bestått, 30 hoppet over; lint,
+      format:check, typecheck, check:site, test:counts, bygg og pnpm audit --prod grønne'
   - what: 'Node.js 22.12 er minstekravet (var 20): package.json, CI, e2e-smoke, deploy/cloudrun, README og
       docs/utviklere. commander 15 krever det, og Node 20 får ikke lenger sikkerhetsoppdateringer'
     at: '2026-12-28'
@@ -400,7 +405,7 @@ security_findings:
     status: accepted
     ref: 'SECURITY.md: Known limitations'
     since: '2026-12-20'
-updated_at: '2026-12-28T04:49:00Z'
+updated_at: '2026-12-28T06:30:00Z'
 sources:
   - README.md
   - RUNBOOK.md
