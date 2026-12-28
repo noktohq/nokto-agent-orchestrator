@@ -49,6 +49,10 @@ done:
     evidence: 'På Node 22.12.0 lokalt: vitest 687 bestått, 30 hoppet over; lint, format:check, typecheck,
       check:site, test:counts, bygg og pnpm audit --prod grønne; deploy/cloudrun/server.js svarer 200 på / og
       /healthz. Ikke kontrollert: bygging av Cloud Run-imaget'
+  - what: 'eslint 10.17.0 (var 9.39.5). Reglene i eslint.config.mjs er uendret'
+    at: '2026-12-28'
+    evidence: 'På Node 22.13.0: vitest 687 bestått, 30 hoppet over; lint, format:check, typecheck, check:site,
+      test:counts, bygg og pnpm audit --prod grønne'
   - what: 'Nettsiden spisset: heroen fyller skjermen og viser kode som faller gjennom kontrollene og stopper til den
       besøkende trykker «Godkjenn»; kortere tekster, regnestykke med glidere og egen flate for integrasjoner.
       Manglende mellomrom rundt «AI-en» er rettet, og check:site stopper samme feil'
@@ -400,7 +404,7 @@ security_findings:
     status: accepted
     ref: 'SECURITY.md: Known limitations'
     since: '2026-12-20'
-updated_at: '2026-12-28T04:49:00Z'
+updated_at: '2026-12-28T06:30:00Z'
 sources:
   - README.md
   - RUNBOOK.md
