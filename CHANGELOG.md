@@ -31,6 +31,8 @@ Upgrading: a contract that leaves out `constraints.allowedImplementers` can now 
 
 ## 2.0.1 – 2026-12-28
 
+Not tagged or released on its own. Its changes are included in 2.1.0.
+
 Fixes a fault in 2.0.0 found by the first real model calls: Codex, the default implementer, cannot change files in the Docker sandbox. There are no breaking changes.
 
 Upgrading: a contract that allows only Codex as implementer, or that leaves out `constraints.allowedImplementers`, now stops before planning in the sandbox. Set `allowedImplementers: [codex, claude]` or `[claude]`, and keep Codex or Gemini in `secondaryReviewers`.
