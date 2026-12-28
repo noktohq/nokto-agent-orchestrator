@@ -183,11 +183,32 @@ describe('implementTask', () => {
     const err = await assertImplementerUsable(ctx, contract(['codex'])).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(NoImplementerAvailableError);
     expect((err as Error).message).toMatch(/codex: bwrap: No permissions/);
-    await expect(
-      assertImplementerUsable(ctx, contract(['codex', 'claude']))
-    ).resolves.toBeUndefined();
+    await expect(assertImplementerUsable(ctx, contract(['codex', 'claude']))).resolves.toBe(
+      'claude'
+    );
     expect(runs.codex).not.toHaveBeenCalled();
     expect(runs.claude).not.toHaveBeenCalled();
+  });
+
+  it('en CLI uten nøkkel i sandboxen er ikke tilgjengelig, og årsaken auditeres', async () => {
+    runs.claude?.mockResolvedValue(emptyResponse('claude', { ok: true }));
+    const audit = { record: vi.fn() };
+    const noCodexKey: Runner = {
+      ...runner(['claude', 'codex']),
+      credentialBlocker: (cli) => (cli === 'codex' ? 'Ingen nøkkel for codex' : null),
+    };
+    const out = await implementTask(
+      { config: fakeConfig(), runner: noCodexKey, taskId: 't', audit: audit as never },
+      contract(['codex', 'claude']),
+      plan,
+      '/wt'
+    );
+    expect(out.implementer).toBe('claude');
+    expect(runs.codex).not.toHaveBeenCalled();
+    expect(audit.record).toHaveBeenCalledWith('implementer_unavailable', 't', {
+      implementer: 'codex',
+      reason: 'Ingen nøkkel for codex',
+    });
   });
 
   it('krever en runner', async () => {

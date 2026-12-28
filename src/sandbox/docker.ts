@@ -6,7 +6,7 @@ import { PKG_ROOT, type OrchestratorConfig } from '../config.js';
 import { runCommand } from '../providers/exec.js';
 import { gitCommonDir } from '../security/gitIntegrity.js';
 import { assertCommandAllowed } from '../security/allowlist.js';
-import { CONTAINER_AGENT_PASS_ENV, dockerCliEnv } from './env.js';
+import { CONTAINER_AGENT_PASS_ENV, dockerCliEnv, missingAgentCredential } from './env.js';
 import { sanitizedGitConfig } from './gitConfig.js';
 import {
   SandboxUnavailableError,
@@ -557,6 +557,11 @@ export class DockerSandbox implements Runner {
     return probe;
   }
 
+  /** Containeren har tom HOME, så en nøkkel i miljøet er eneste innlogging. */
+  credentialBlocker(cli: AgentCli): string | null {
+    return missingAgentCredential(cli);
+  }
+
   /** Probet én gang per sandbox. Claude har ingen egen sandbox som kan stoppe skriving. */
   async writeBlocker(cli: AgentCli): Promise<string | null> {
     if (cli !== 'codex') return null;
@@ -639,6 +644,8 @@ export interface SandboxReport {
   imagePresent: boolean;
   allowHosts: string[];
   agents: Record<AgentCli, string | null>;
+  /** Hvorfor en agent-CLI ikke kan logge inn i sandboxen (nøkkel mangler), ellers null. */
+  credentialBlocker: Record<AgentCli, string | null>;
   /** Hvorfor Codex ikke kan implementere i sandboxen, eller null når ingenting er kjent. */
   codexWriteBlocker: string | null;
   detail: string;
@@ -646,6 +653,10 @@ export interface SandboxReport {
 
 /** For `doctor`: Docker, image og agent-CLI-ene i imaget. Endrer ingenting. */
 export async function inspectSandbox(env: NodeJS.ProcessEnv = process.env): Promise<SandboxReport> {
+  const credentialBlocker = {
+    claude: missingAgentCredential('claude', env),
+    codex: missingAgentCredential('codex', env),
+  };
   let settings: SandboxSettings;
   try {
     settings = loadSandboxSettings(env);
@@ -657,6 +668,7 @@ export async function inspectSandbox(env: NodeJS.ProcessEnv = process.env): Prom
       imagePresent: false,
       allowHosts: [],
       agents: { claude: null, codex: null },
+      credentialBlocker,
       codexWriteBlocker: null,
       detail: err instanceof Error ? err.message : String(err),
     };
@@ -668,6 +680,7 @@ export async function inspectSandbox(env: NodeJS.ProcessEnv = process.env): Prom
     imagePresent: false,
     allowHosts: settings.allowHosts,
     agents: { claude: null, codex: null },
+    credentialBlocker,
     codexWriteBlocker: null,
     detail: '',
   };

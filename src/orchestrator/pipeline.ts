@@ -15,7 +15,8 @@ import {
   WorktreeError,
   type WorktreeHandle,
 } from './worktree.js';
-import { assertImplementerUsable, implementTask } from './implementer.js';
+import { implementTask } from './implementer.js';
+import { assertTaskReady } from './readiness.js';
 import { commitImplementation } from './commit.js';
 import { reviewCode, reviewHasBlockers } from './reviewer.js';
 import { needsSecondaryReview, secondaryReviewCode } from './secondaryReviewer.js';
@@ -27,6 +28,7 @@ import {
   BudgetExceededError,
   DeadlineExceededError,
   emptyUsage,
+  RunBudgetExceededError,
   TaskCancelledError,
   TaskRun,
   type CallContext,
@@ -93,7 +95,7 @@ class TaskAbortError extends Error {
  * Åpner auditloggen for én kjøring, med OTLP-eksport når den er konfigurert. Kalleren må
  * kalle `close()` når kjøringen er ferdig.
  */
-function openAuditLog(config: OrchestratorConfig, dir: string, taskId: string): AuditLog {
+export function openAuditLog(config: OrchestratorConfig, dir: string, taskId: string): AuditLog {
   const otlp = config.otlp;
   if (otlp === undefined) return new AuditLog(dir, taskId);
   const sink = new OtlpAuditSink(otlp, taskId);
@@ -144,6 +146,14 @@ export interface RunTaskOptions {
    * SandboxUnavailableError når sandboxen ikke kan startes.
    */
   unsafeHost?: boolean;
+  /**
+   * Høyeste modellkostnad for denne kjøringen i USD. Brukes av oppgavekøen til det felles
+   * taket. Kommer i tillegg til `constraints.maxCostUsd` og lagres ikke: når taket er nådd,
+   * stopper oppgaven som `run_budget_exceeded` og kan gjenopptas.
+   */
+  maxRunCostUsd?: number;
+  /** Køen oppgaven kjøres fra. Auditeres. */
+  queueId?: string;
   /** Hvor ofte kanselleringsflagget leses fra disk mens et steg kjører (ms). Standard 500. */
   cancelPollMs?: number;
 }
@@ -157,6 +167,7 @@ export const RESUMABLE_FAILURES: ReadonlySet<FailureKind> = new Set<FailureKind>
   'provider_error',
   'infra',
   'deadline_exceeded',
+  'run_budget_exceeded',
 ]);
 
 /** Feiltyper der forsøket teller mot `maxRetries`. Andre teller ikke. */
@@ -194,6 +205,7 @@ function isFinalError(err: unknown): boolean {
     err instanceof TaskCancelledError ||
     err instanceof DeadlineExceededError ||
     err instanceof BudgetExceededError ||
+    err instanceof RunBudgetExceededError ||
     err instanceof ProviderUnavailableError ||
     err instanceof TaskAbortError ||
     err instanceof SecretsDetectedError ||
@@ -229,6 +241,7 @@ export function classifyFailure(err: unknown): FailureKind {
   if (err instanceof TaskCancelledError) return 'cancelled';
   if (err instanceof DeadlineExceededError) return 'deadline_exceeded';
   if (err instanceof BudgetExceededError) return 'budget_exceeded';
+  if (err instanceof RunBudgetExceededError) return 'run_budget_exceeded';
   if (err instanceof ProviderUnavailableError) return 'provider_unavailable';
   if (err instanceof ProviderCallError) return 'provider_error';
   if (err instanceof TaskAbortError || err instanceof SecretsDetectedError || isScopeError(err)) {
@@ -378,7 +391,8 @@ class Session {
   }
 }
 
-function openTaskRun(session: Session, cancelPollMs?: number): TaskRun {
+function openTaskRun(session: Session, opts: RunTaskOptions): TaskRun {
+  const { cancelPollMs, maxRunCostUsd } = opts;
   const { state, store } = session;
   state.usage = state.usage ?? emptyUsage();
   const contract = state.contract;
@@ -392,6 +406,7 @@ function openTaskRun(session: Session, cancelPollMs?: number): TaskRun {
     ...(contract.constraints.maxCostUsd !== undefined
       ? { maxCostUsd: contract.constraints.maxCostUsd }
       : {}),
+    ...(maxRunCostUsd !== undefined ? { maxRunCostUsd } : {}),
     usage: state.usage,
     isCancelled: () => store.exists(contract.id) && store.load(contract.id).cancelled,
     onUsage: () => session.persist(),
@@ -471,6 +486,12 @@ export async function runTask(
     );
 
     try {
+      if (opts.queueId !== undefined) {
+        audit.record('queued_run', contract.id, {
+          queueId: opts.queueId,
+          maxRunCostUsd: opts.maxRunCostUsd ?? null,
+        });
+      }
       if (!dryRun) await preflightBaseBranch(deps.config, contract, opts, audit);
       const runner = await openRunner(
         deps.config,
@@ -557,7 +578,7 @@ async function executeTask(
   const { config, audit, state } = session;
   const contract = state.contract;
   state.failure = null;
-  const run = openTaskRun(session, opts.cancelPollMs);
+  const run = openTaskRun(session, opts);
   const ctx = { config, runner, audit, taskId: contract.id, run };
   if (resumed) {
     audit.record('task_resumed', contract.id, {
@@ -583,13 +604,21 @@ async function executeTask(
       planValidation = stored.validation;
       audit.record('plan_reused_on_resume', contract.id, {});
     } else {
-      if (!dryRun) await assertImplementerUsable(ctx, contract);
+      if (!dryRun) await assertTaskReady(ctx, contract);
       session.setPhase('planning');
-      plan = await retryStep(ctx, 'plan', () => planTask(ctx, contract));
-      audit.record('plan_created', contract.id, {
-        summary: plan.summary,
-        steps: plan.steps.length,
-      });
+      if (state.draftPlan !== undefined) {
+        // Planen er betalt, men kjøringen stoppet før valideringen var ferdig.
+        plan = state.draftPlan;
+        audit.record('plan_reused_on_resume', contract.id, { validated: false });
+      } else {
+        plan = await retryStep(ctx, 'plan', () => planTask(ctx, contract));
+        audit.record('plan_created', contract.id, {
+          summary: plan.summary,
+          steps: plan.steps.length,
+        });
+        state.draftPlan = plan;
+        session.persist();
+      }
 
       const candidate = plan;
       planValidation = await retryStep(ctx, 'validate', () =>
@@ -599,6 +628,7 @@ async function executeTask(
         approved: planValidation.approved,
         reasons: planValidation.reasons,
       });
+      delete state.draftPlan;
       if (!planValidation.approved) {
         return session.fail('plan_rejected', `Plan avvist: ${planValidation.reasons.join('; ')}`);
       }
@@ -842,7 +872,7 @@ async function quarantineBranch(
  * - Vakt (policy_violation): forsøket avsluttes, worktreet fjernes, og grenen slettes eller
  *   beholdes i karantene.
  * - Kansellering og budsjett: forsøket avsluttes, worktree og gren fjernes.
- * - Leverandør, infrastruktur og tidsfrist: oppgaven kan gjenopptas. Har forsøket en
+ * - Leverandør, infrastruktur, tidsfrist og køens kostnadstak: oppgaven kan gjenopptas. Har forsøket en
  *   commit, beholdes grenen og forsøket står uavsluttet, så `resume` fortsetter fra lagret
  *   steg. Uten commit avsluttes forsøket som `interrupted` (teller ikke).
  */

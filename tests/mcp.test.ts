@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -69,7 +69,7 @@ afterEach(async () => {
 });
 
 describe('MCP: verktøyene', () => {
-  it('lister de åtte verktøyene med inputskjema', async () => {
+  it('lister de ni verktøyene med inputskjema', async () => {
     expect(client.getServerVersion()?.version).toBe(packageJson.version);
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
@@ -80,6 +80,7 @@ describe('MCP: verktøyene', () => {
       'agent_publish_task',
       'agent_resume_task',
       'agent_review_task',
+      'agent_run_queue',
       'agent_run_task',
     ]);
     const run = tools.find((t) => t.name === 'agent_run_task');
@@ -99,6 +100,7 @@ describe('MCP: verktøyene', () => {
     expect(byName.claude.available).toBe(true);
     expect(byName.codex.available).toBe(true);
     expect(plain.json.sandbox.available).toBe(false);
+    expect(plain.json.readiness.ready).toBe(false);
     expect(plain.json.baseBranchProtection).toBeUndefined();
 
     world.github.protectedBase = false;
@@ -206,6 +208,61 @@ describe('MCP: verktøyene', () => {
     expect(again.text).toContain('kan ikke publiseres');
   });
 
+  it('agent_run_queue gir én PR per oppgave, og samme kall igjen kjører ingenting på nytt', async () => {
+    const taskFiles = ['mcp-q1', 'mcp-q2'].map((id) => world.contractFile(e2eContract(id)));
+    const first = await call('agent_run_queue', { taskFiles, unsafeHost: true, maxCostUsd: 5 });
+    expect(first.isError).toBe(false);
+    expect(first.json).toMatchObject({ ok: true, stopReason: null, maxCostUsd: 5 });
+    expect(first.json.tasks.map((t: Json) => [t.id, t.outcome, t.prUrl])).toEqual([
+      ['mcp-q1', 'pr_created', 'https://github.test/test-owner/test-repo/pull/1'],
+      ['mcp-q2', 'pr_created', 'https://github.test/test-owner/test-repo/pull/2'],
+    ]);
+    const calls = world.calls().length;
+    const again = await call('agent_run_queue', { taskFiles, unsafeHost: true });
+    expect(again.json.tasks.map((t: Json) => t.outcome)).toEqual(['already_done', 'already_done']);
+    expect(world.calls()).toHaveLength(calls);
+  });
+
+  it('agent_run_queue avviser en ugyldig kø før noe kjøres', async () => {
+    const file = world.contractFile(e2eContract('mcp-dup'));
+    const dup = await call('agent_run_queue', { taskFiles: [file, file], unsafeHost: true });
+    expect(dup.isError).toBe(true);
+    expect(dup.text).toContain('Oppgave-id "mcp-dup" står i både');
+    for (const args of [{ taskFiles: [] }, { taskFiles: [file], maxCostUsd: 0 }]) {
+      expect((await call('agent_run_queue', args)).isError).toBe(true);
+    }
+    expect(world.calls()).toEqual([]);
+  });
+
+  it('avbryter klienten agent_run_queue, startes ingen flere oppgaver', async () => {
+    const plan = happyResponses()['claude:plan'] as object;
+    world.setResponses({ ...happyResponses(), 'claude:plan': { ...plan, sleepMs: 600 } });
+    const taskFiles = ['mcp-stop1', 'mcp-stop2'].map((id) => world.contractFile(e2eContract(id)));
+    const stop = new AbortController();
+    const pending = client
+      .callTool(
+        { name: 'agent_run_queue', arguments: { taskFiles, unsafeHost: true } },
+        undefined,
+        {
+          signal: stop.signal,
+        }
+      )
+      .catch((err: unknown) => err);
+    await expect.poll(() => world.calls().length, { timeout: 10_000 }).toBeGreaterThan(0);
+    stop.abort();
+    expect(await pending).toBeInstanceOf(Error);
+    const queueLog = (): string => {
+      const dir = resolve(world.auditDir, 'queue');
+      return readdirSync(dir)
+        .map((f) => readFileSync(resolve(dir, f), 'utf8'))
+        .join('');
+    };
+    await expect.poll(queueLog, { timeout: 15_000 }).toContain('queue_finished');
+    expect(queueLog()).toContain('"stopReason":"aborted"');
+    const status = (await call('agent_get_status')).json;
+    expect(status.map((t: Json) => [t.id, t.phase])).toEqual([['mcp-stop1', 'pr_created']]);
+  });
+
   it('agent_plan_task og agent_review_task', async () => {
     const file = world.contractFile(e2eContract('mcp-plan'));
     const plan = await call('agent_plan_task', { taskFile: file, unsafeHost: true });
@@ -254,6 +311,7 @@ describe('MCP: verktøyene', () => {
       ['agent_doctor', {}],
       ['agent_get_status', {}],
       ['agent_run_task', { taskFile: 'x.yaml' }],
+      ['agent_run_queue', { taskFiles: ['x.yaml'] }],
       ['agent_review_task', { taskFile: 'x.yaml', worktreePath: '.' }],
       ['agent_resume_task', { taskId: 'x-1' }],
       ['agent_cancel_task', { taskId: 'x-1' }],
@@ -285,7 +343,7 @@ describe('MCP-serveren som egen prosess over stdio', () => {
     await stdioClient.connect(transport);
     try {
       const { tools } = await stdioClient.listTools();
-      expect(tools).toHaveLength(8);
+      expect(tools).toHaveLength(9);
       const res = (await stdioClient.callTool({
         name: 'agent_run_task',
         arguments: { taskFile: world.contractFile(e2eContract('mcp-stdio')), unsafeHost: true },

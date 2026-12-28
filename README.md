@@ -16,6 +16,8 @@ Each guarantee names the tests that prove it. CI runs them on every pull request
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Pushes reach only branches under the agent prefix, never `main`, `master`, the base branch or the repository's default branch, and never with force                                          | [allowlist](tests/security/allowlist.test.ts), [push policy](tests/security/pushPolicy.test.ts)                                                                     |
 | `run` and `resume` stop before planning unless the base branch requires a pull request with an approval and blocks force-push. A missing token or unreadable protection fails closed         | [base protection](tests/security/baseProtection.test.ts), [pipeline](tests/orchestrator/pipeline.test.ts)                                                           |
+| A task that cannot get an implementer and an independent review stops before the first model call                                                                                            | [readiness](tests/orchestrator/readiness.test.ts), [full run in Docker](tests/sandbox/pipeline.integration.test.ts)                                                 |
+| A queue runs one task at a time with one shared cost limit, and gives each task its own branch and pull request                                                                              | [queue](tests/orchestrator/queue.test.ts), [CLI](tests/cli.test.ts)                                                                                                 |
 | Only files within the contract's scope reach a pull request. Every commit and the working tree are checked before review and again before push                                               | [scope](tests/security/scope.test.ts), [scope with git](tests/security/scope.git.test.ts), [push against a local remote](tests/orchestrator/pr.integration.test.ts) |
 | The pushed commit is exactly the one that was checked. A change after the check, a changed Git config or a base missing from the remote stops the push                                       | [push against a local remote](tests/orchestrator/pr.integration.test.ts), [Git integrity](tests/security/gitIntegrity.test.ts)                                      |
 | Text that matches a known secret format in the plan, a commit (patch, message, author) or the pull-request text stops the task before push                                                   | [secret scan](tests/security/secretScan.test.ts), [gitleaks layer](tests/security/gitleaks.test.ts), [pull request](tests/orchestrator/pr.test.ts)                  |
@@ -57,7 +59,7 @@ See [SECURITY.md](SECURITY.md#known-limitations) for the full list.
    A separate Git worktree is created from a new branch using the naming format `agent/<id>-<attempt>`. Agents never work directly in the main working copy.
 
 4. **Implementation**
-   The first provider in `allowedImplementers` (default `codex`) that is installed in the sandbox image is used. A provider that cannot be started, or cannot change files in the sandbox, is skipped and recorded as `implementer_unavailable`. That applies to Codex under Docker's default seccomp profile. When no allowed provider can be used, `run` stops before planning; a run that fails is a failed attempt and is not retried with another provider. The prompt goes to the CLI on stdin, never as an argument.
+   The first provider in `allowedImplementers` (default `codex`, then `claude`) that can be used in the sandbox is used. A provider that is not installed in the image, has no key in the environment or cannot change files there is skipped and recorded as `implementer_unavailable`. That applies to Codex under Docker's default seccomp profile, so Claude implements and Codex reviews. Before the paid planning calls, `run` checks that the task can reach a pull request with the providers that are available: planning, an implementer, a primary review and an independent review. Otherwise it stops as `provider_unavailable`; a run that fails is a failed attempt and is not retried with another provider. The prompt goes to the CLI on stdin, never as an argument.
    The implementer runs in the Docker sandbox (see [Security](#security)): only the worktree is writable, HOME is empty, Git metadata is read-only without remotes or credentials, and all network traffic goes through an egress proxy with a host allowlist. The agent does not commit. The orchestrator checks that the Git configuration is unchanged and then commits every change in the worktree with a fixed identity (`AGENT_COMMIT_NAME`/`AGENT_COMMIT_EMAIL`, default `nokto-agent`). `--unsafe-host` runs the agents on the host without isolation and is audited.
 
 5. **Code review**
@@ -90,6 +92,21 @@ All events are stored in an append-only JSONL audit log, `<auditDir>/<id>.jsonl`
 
 When the scope guard, the Git integrity check or a moved branch stops an attempt, its commits from the base are first written to a `git bundle` in `<auditDir>/quarantine` (`AGENT_ORCH_QUARANTINE_DIR`), and the `quarantine_bundle` event records the path, SHA-256, branch, head and base. Only then is the branch deleted. If the bundle cannot be written, the branch is kept locally (`quarantine_bundle_failed`). A secret finding is never written to a file: the branch is kept locally in quarantine.
 
+### Task queue
+
+`run-queue` runs several contracts one after another, in the given order. Each task goes through the same workflow as `run`, with its own sandbox, audit log, branch and pull request. Nothing is merged.
+
+```bash
+nokto-agent run-queue --max-cost-usd 10 --tasks tasks/a.yaml tasks/b.yaml tasks/c.yaml
+```
+
+- All contracts are read and checked before the first task starts. An invalid file or two contracts with the same id stop the queue.
+- `--max-cost-usd` is one limit for the whole queue, on top of each task's `constraints.maxCostUsd`. A task gets what is left, and so does each Claude call (`--max-budget-usd`). When the limit is reached, the running task stops as `run_budget_exceeded`, which is resumable, and the rest are not started. The limit has the same gaps as `maxCostUsd` (see [Cost control](#cost-control)); the queue warns about them before the first call. It counts from zero each time you run the command.
+- A task that fails does not stop the others, unless `--stop-on-failure` is given. The queue also stops when the sandbox cannot start.
+- Run the same command again to continue: tasks with a pull request are skipped, and stopped tasks continue from their stored step. A task that failed with a final kind needs a new id. A contract that was changed after its task started is rejected.
+- Progress goes to stderr and a JSON report to stdout, with outcome, pull request, failure and cost per task. The exit code is 0 only when every task has a pull request. The queue has its own hash-chained audit log in `<auditDir>/queue`.
+- Every task starts from the base branch. A task cannot build on the change of another task until you have merged it.
+
 ### Failure kinds
 
 A stopped task stores `failure: { kind, reason, at }`. `status` shows it with `resumable`.
@@ -104,6 +121,7 @@ A stopped task stores `failure: { kind, reason, at }`. `status` shows it with `r
 | `infra`                | Worktree, Git or other infrastructure failed                                  | Yes       | No                          |
 | `deadline_exceeded`    | `timeoutMinutes` passed                                                       | Yes       | No                          |
 | `budget_exceeded`      | `maxCostUsd` or `maxTotalMinutes` reached                                     | No        | No                          |
+| `run_budget_exceeded`  | The queue's shared cost limit (`run-queue --max-cost-usd`) reached            | Yes       | No                          |
 | `cancelled`            | `cancel`                                                                      | No        | No                          |
 | `policy_violation`     | Scope guard, secret gate, Git integrity, moved branch, no independent review  | No        | No                          |
 | `plan_rejected`        | Plan validation rejected the plan                                             | No        | No                          |
@@ -303,6 +321,7 @@ The commands are used as follows:
 | `plan`                          | Creates an implementation plan in the sandbox without modifying files                                                                                                                                          |
 | `dry-run`                       | Plans, validates, and creates a worktree without implementation or pull-request creation. State goes to `<stateDir>/dry-run` and never overwrites the state of a real run                                      |
 | `run`                           | Runs the complete delivery workflow. `--allow-unprotected-base` skips the base-branch requirement and is audited                                                                                               |
+| `run-queue`                     | Runs several tasks one after another with a shared cost limit and one pull request per task (see [Task queue](#task-queue))                                                                                    |
 | `status`                        | Displays all stored tasks                                                                                                                                                                                      |
 | `status --task-id <id>`         | Displays the complete history of one task, with failure kind, `resumable` and model usage                                                                                                                      |
 | `resume`                        | Continues an interrupted task, or a failed task with a resumable failure kind, from the stored step. Takes the same flags as `run`                                                                             |
@@ -312,7 +331,7 @@ The commands are used as follows:
 | `verify`                        | Performs standalone verification in the sandbox                                                                                                                                                                |
 | `audit verify`                  | Checks the hash chain of every audit file, of one task (`--task-id <id>`) or of one file (`--file <path>`). Prints JSON per file with `ok`, `head` and the problems found; exits with code 1 when a file fails |
 
-`plan`, `dry-run`, `run`, `resume`, `review` and `verify` accept `--unsafe-host`: the agents and verification then run on the host without the sandbox, which is audited as `sandbox_disabled`.
+`plan`, `dry-run`, `run`, `run-queue`, `resume`, `review` and `verify` accept `--unsafe-host`: the agents and verification then run on the host without the sandbox, which is audited as `sandbox_disabled`.
 
 Run the CLI directly from the source code during development:
 
@@ -322,12 +341,13 @@ pnpm run cli -- <command>
 
 ## MCP server
 
-The following eight operations are exposed as MCP tools over stdio:
+The following nine operations are exposed as MCP tools over stdio:
 
 ```text
 agent_doctor
 agent_plan_task
 agent_run_task
+agent_run_queue
 agent_review_task
 agent_get_status
 agent_resume_task
@@ -335,7 +355,7 @@ agent_cancel_task
 agent_publish_task
 ```
 
-`agent_run_task` and `agent_resume_task` accept `allowUnprotectedBase` and `unsafeHost`, `agent_plan_task` and `agent_review_task` accept `unsafeHost`, `agent_publish_task` accepts `allowUnprotectedBase`, and `agent_doctor` accepts `baseBranch`, with the same meaning as the CLI flags. `agent_doctor` returns `{ providers, sandbox, gitleaks }`.
+`agent_run_task`, `agent_run_queue` and `agent_resume_task` accept `allowUnprotectedBase` and `unsafeHost`, `agent_run_queue` also accepts `maxCostUsd` and `stopOnFailure`, `agent_plan_task` and `agent_review_task` accept `unsafeHost`, `agent_publish_task` accepts `allowUnprotectedBase`, and `agent_doctor` accepts `baseBranch`, with the same meaning as the CLI flags. `agent_doctor` returns `{ providers, sandbox, readiness, gitleaks, telemetry }`. When the client cancels `agent_run_queue`, the running task finishes and no more tasks start.
 
 Start the built MCP server with:
 
@@ -367,7 +387,7 @@ See `tasks/example.yaml` for a complete example.
 | `constraints.timeoutMinutes`           | Deadline for each run, from start or resume to pull request (default 30)              |
 | `constraints.maxTotalMinutes`          | Total running time for the task across `run` and `resume` (1–1440); optional          |
 | `constraints.maxCostUsd`               | Budget for the task's model cost, reported or calculated; optional                    |
-| `constraints.allowedImplementers`      | Implementation agents that may be used                                                |
+| `constraints.allowedImplementers`      | Implementation agents in order of preference (default `codex`, then `claude`)         |
 | `constraints.reviewers`                | Review providers in order of preference (`claude`, `gemini`)                          |
 | `constraints.secondaryReviewers`       | Secondary-review providers in order of preference (`codex`, `gemini`)                 |
 | `constraints.requireIndependentReview` | Fail when no review comes from another provider than the implementer (default `true`) |
@@ -396,7 +416,7 @@ Run the complete validation chain:
 pnpm run lint && pnpm run format:check && pnpm run typecheck && pnpm run test && pnpm run build
 ```
 
-The suite has 663 tests in 49 files: 635 pass and 28 are skipped because they need real provider binaries, Docker, a real gitleaks binary or paid calls.
+The suite has 717 tests in 52 files: 687 pass and 30 are skipped because they need real provider binaries, Docker, a real gitleaks binary or paid calls. [TESTRAPPORT.md](TESTRAPPORT.md) (Norwegian) documents how v2.1.0 was tested: commands, environment, what each test proves and what has not been tested.
 
 The worktree-isolation and verification tests use real Git repositories in temporary directories, not mocks.
 
@@ -440,10 +460,10 @@ Directly observed by running the commands below against this repository:
 | `pnpm run lint`                                                         | Clean (ESLint)                                            |
 | `pnpm run format:check`                                                 | Clean (Prettier)                                          |
 | `pnpm run typecheck`                                                    | Clean (`tsc --noEmit`)                                    |
-| `pnpm run test`                                                         | 635 passed, 28 skipped (49 test files)                    |
-| `pnpm run test:coverage`                                                | 90.93 % line coverage in `src/` (requirement: 85 %)       |
+| `pnpm run test`                                                         | 687 passed, 30 skipped (52 test files)                    |
+| `pnpm run test:coverage`                                                | 91.44 % line coverage in `src/` (requirement: 85 %)       |
 | CLI contract test (claude 2.1.352, codex 0.179.0)                       | 11 passed                                                 |
-| Sandbox tests with Docker 29.10.2                                       | 41 passed (6 files, 12 against real Docker)               |
+| Sandbox tests with Docker 29.10.2                                       | 53 passed (7 files, 14 against real Docker)               |
 | gitleaks tests against gitleaks 8.28.0                                  | 21 passed                                                 |
 | OTLP export to OpenTelemetry Collector contrib 0.167.0 (manual, Docker) | Log records and spans received under one trace id         |
 | `pnpm run build`                                                        | Succeeds                                                  |
@@ -490,7 +510,8 @@ AGENT_ORCH_REPO_ROOT=. pnpm run cli -- doctor
 Each provider is reported independently and the orchestrator only uses what `doctor` finds. To run the example task with only some providers available:
 
 - Claude plans and validates, so `run` needs the sandbox image with `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` set. Without Docker, `--unsafe-host` runs everything on the host instead, with the CLIs installed and authenticated there.
-- The default implementer is Codex (`CODEX_API_KEY` or `OPENAI_API_KEY`). In the sandbox Codex cannot change files under Docker's default seccomp profile (`doctor` shows `sandbox.codexWriteBlocker`), so a run with only Codex allowed stops before planning. Set `allowedImplementers: [codex, claude]` or `[claude]`. Claude then also reviews its own change, so an independent secondary review is required: `codex` in the image or `GEMINI_API_KEY`. Without one, the task stops before verification (`requireIndependentReview`).
+- Codex is first in line as implementer (`CODEX_API_KEY` or `OPENAI_API_KEY`), but in the sandbox it cannot change files under Docker's default seccomp profile (`doctor` shows `sandbox.codexWriteBlocker`). Claude then implements, and the change needs an independent review from Codex or Gemini (`GEMINI_API_KEY`). A key for Claude and one for Codex or Gemini are therefore enough. With Claude alone, `run` stops before the first model call (`requireIndependentReview`).
+- `doctor` shows under `readiness` whether a contract with default values can run from plan to pull request, who will implement and review, and what is missing.
 - `run` needs `GITHUB_TOKEN` to verify the base-branch protection. Without a token, `run` stops before planning. With `--allow-unprotected-base`, the run continues, pull-request creation is skipped (never simulated), and the run ends in phase `completed` instead of `pr_created`.
 
 ```bash
@@ -516,6 +537,7 @@ Every call to `claude -p`, `codex exec`, and the Gemini API is a real invocation
 The following settings limit resource usage:
 
 - `constraints.maxCostUsd` is the budget for the task. Before every model call the orchestrator checks the reported cost so far, and stops the task as `budget_exceeded` when the budget is used up. Each Claude call gets `--max-budget-usd` set to the smaller of `AGENT_CLAUDE_MAX_BUDGET_USD` and what remains of the budget.
+- `run-queue --max-cost-usd` is a shared limit for all tasks in a queue. It is checked in the same way and applies in addition to `maxCostUsd`. The task that reaches it stops as `run_budget_exceeded` and can be resumed.
 - `constraints.timeoutMinutes` is the deadline for each run (start or resume). Every provider call and verification command gets at most the remaining time, and the running call is stopped when the deadline passes (`deadline_exceeded`, resumable).
 - `constraints.maxTotalMinutes` (optional) is the total running time for the task across `run` and `resume`. Time between runs does not count. When it is used up the running step is stopped and the task is final (`budget_exceeded`). If the change is already verified, the task ends as `completed` and `publish` opens the pull request.
 - `constraints.maxRetries` limits the number of implementation attempts, and `AGENT_STEP_RETRIES` the retries of each model step.

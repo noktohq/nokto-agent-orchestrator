@@ -54,6 +54,12 @@ export interface Runner {
    */
   agentVersion?(cli: AgentCli): Promise<string | null>;
   /**
+   * Hvorfor en agent-CLI ikke kan logge inn der runneren kjører, eller null når ingenting er
+   * kjent. En CLI uten nøkkel regnes ikke som tilgjengelig i noen rolle. Valgfri: på verten
+   * kan CLI-en ha en lagret innlogging orkestratoren ikke kjenner.
+   */
+  credentialBlocker?(cli: AgentCli): string | null;
+  /**
    * Hvorfor en agent-CLI ikke kan endre filer der runneren kjører, eller null når ingenting er
    * kjent. Sjekkes uten modellkall. Gjennomgang trenger ikke skrivetilgang og påvirkes ikke.
    * Valgfri for testrunnere.

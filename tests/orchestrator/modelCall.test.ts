@@ -15,6 +15,7 @@ const {
   callStructured,
   DeadlineExceededError,
   emptyUsage,
+  RunBudgetExceededError,
   TaskCancelledError,
   TaskRun,
 } = await import('../../src/orchestrator/modelCall.js');
@@ -96,6 +97,34 @@ describe('TaskRun', () => {
     expect(run.remainingBudgetUsd()).toBe(0);
     expect(() => run.check()).toThrow(BudgetExceededError);
     expect(() => run.checkStopped()).not.toThrow();
+  });
+
+  it('v2.1.0: kjøringens tak regnes fra kostnaden da kjøringen startet', () => {
+    const usage = { ...emptyUsage(), costUsd: 3 };
+    const run = taskRun({ maxRunCostUsd: 1, usage });
+    expect(run.runCostUsd()).toBe(0);
+    expect(run.remainingBudgetUsd()).toBe(1);
+    expect(() => run.check()).not.toThrow();
+    run.recordUsage(emptyResponse('claude', { costUsd: 1 }));
+    expect(run.runCostUsd()).toBeCloseTo(1);
+    expect(run.remainingBudgetUsd()).toBe(0);
+    expect(() => run.check()).toThrow(RunBudgetExceededError);
+    // Taket stopper nye kall, ikke arbeid uten modell (verifisering, push).
+    expect(() => run.checkStopped()).not.toThrow();
+  });
+
+  it('v2.1.0: det minste av oppgavens budsjett og kjøringens tak gjelder', () => {
+    const usage = () => ({ ...emptyUsage(), costUsd: 1 });
+    expect(
+      taskRun({ maxCostUsd: 2, maxRunCostUsd: 5, usage: usage() }).remainingBudgetUsd()
+    ).toBeCloseTo(1);
+    expect(
+      taskRun({ maxCostUsd: 9, maxRunCostUsd: 0.5, usage: usage() }).remainingBudgetUsd()
+    ).toBeCloseTo(0.5);
+    // Er begge brukt opp, er oppgavens eget budsjett avgjørende: den er endelig.
+    const both = taskRun({ maxCostUsd: 2, maxRunCostUsd: 1, usage: usage() });
+    both.recordUsage(emptyResponse('claude', { costUsd: 1 }));
+    expect(() => both.check()).toThrow(BudgetExceededError);
   });
 
   it('registrerer bruk og kall uten pris', () => {
@@ -263,6 +292,36 @@ describe('callProvider', () => {
       { role: 'review', prompt: 'p', cwd: '/wt' }
     );
     expect(runMock.mock.calls[0]?.[0].maxBudgetUsd).toBeUndefined();
+  });
+
+  it('v2.1.0: Claude får resten av kjøringens tak, og et kall stoppet av taket er ikke en leverandørfeil', async () => {
+    const run = taskRun({ maxRunCostUsd: 0.25, usage: { ...emptyUsage(), costUsd: 2 } });
+    const call = () =>
+      callProvider({ config: fakeConfig({ claudeMaxBudgetUsd: 5 }), taskId: 't', run }, 'claude', {
+        role: 'implement',
+        prompt: 'p',
+        cwd: '/wt',
+      });
+    // Et vanlig mislykket kall under taket går til pipelinen som før.
+    runMock.mockResolvedValueOnce(emptyResponse('claude', { costUsd: 0.05 }));
+    expect((await call()).ok).toBe(false);
+    expect(runMock.mock.calls[0]?.[0].maxBudgetUsd).toBeCloseTo(0.25);
+    runMock.mockResolvedValueOnce(emptyResponse('claude', { costUsd: 0.21 }));
+    await expect(call()).rejects.toBeInstanceOf(RunBudgetExceededError);
+    expect(runMock.mock.calls[1]?.[0].maxBudgetUsd).toBeCloseTo(0.2);
+    await expect(call()).rejects.toBeInstanceOf(RunBudgetExceededError);
+    expect(runMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('v2.1.0: et vellykket kall som når taket, beholdes', async () => {
+    const run = taskRun({ maxRunCostUsd: 0.25 });
+    runMock.mockResolvedValue(emptyResponse('claude', { ok: true, costUsd: 0.3 }));
+    const res = await callProvider({ config: fakeConfig(), taskId: 't', run }, 'claude', {
+      role: 'plan',
+      prompt: 'p',
+      cwd: '/',
+    });
+    expect(res.ok).toBe(true);
   });
 
   it('kaller ikke leverandøren når budsjettet er brukt opp', async () => {

@@ -31,13 +31,13 @@ export interface TestCounts {
   skipped: number;
   failed: number;
   files: number;
-  /** Beståtte tester i tests/sandbox/docker.integration.test.ts (mot ekte Docker). */
+  /** Beståtte tester i tests/sandbox/*.integration.test.ts (mot ekte Docker). */
   dockerIntegration: number;
 }
 
 export function countsFromReport(report: VitestJsonReport): TestCounts {
-  const docker = report.testResults.find((r) =>
-    r.name.replaceAll('\\', '/').endsWith('tests/sandbox/docker.integration.test.ts')
+  const docker = report.testResults.filter((r) =>
+    /tests\/sandbox\/[^/]+\.integration\.test\.ts$/.test(r.name.replaceAll('\\', '/'))
   );
   return {
     total: report.numTotalTests,
@@ -45,7 +45,9 @@ export function countsFromReport(report: VitestJsonReport): TestCounts {
     skipped: report.numPendingTests + report.numTodoTests,
     failed: report.numFailedTests,
     files: report.testResults.length,
-    dockerIntegration: docker?.assertionResults.filter((a) => a.status === 'passed').length ?? 0,
+    dockerIntegration: docker
+      .flatMap((r) => r.assertionResults)
+      .filter((a) => a.status === 'passed').length,
   };
 }
 

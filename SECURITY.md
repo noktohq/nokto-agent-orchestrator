@@ -540,7 +540,12 @@ tail.
   counted, but its cost is ukjent unless the provider reported it before it
   exited; whether the real Claude CLI does so after SIGTERM is ukjent. Calls
   without a complete cost are counted in `unpricedCalls`, and the budget can
-  be exceeded by them.
+  be exceeded by them. The shared limit of `run-queue` (`--max-cost-usd`) has
+  the same gaps; the queue warns before the first call when a provider has no
+  price.
+- **The check before planning looks for a key, not for a valid key.** A wrong
+  or expired key is found by the first call that uses it, which can come after
+  paid steps.
 - **Schema support per provider is partly ukjent.** Claude 2.1.352 sends the
   schema unchanged as the input schema of a `StructuredOutput` tool
   (verified against a local stub). OpenAI accepts the review schema through

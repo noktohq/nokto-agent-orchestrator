@@ -16,6 +16,8 @@ Hver garanti viser til testene som beviser den. CI kjører dem på hver pull req
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Push går bare til grener under agentprefikset, aldri til `main`, `master`, basegrenen eller repoets standardgren, og aldri med force                                                             | [allowlist](tests/security/allowlist.test.ts), [push-policy](tests/security/pushPolicy.test.ts)                                                              |
 | `run` og `resume` stopper før planlegging med mindre basegrenen krever pull request med godkjenning og blokkerer force-push. Manglende token eller beskyttelse som ikke kan leses, feiler lukket | [grenbeskyttelse](tests/security/baseProtection.test.ts), [pipeline](tests/orchestrator/pipeline.test.ts)                                                    |
+| En oppgave som ikke kan få en implementerer og en uavhengig gjennomgang, stopper før første modellkall                                                                                           | [forhåndssjekk](tests/orchestrator/readiness.test.ts), [hele flyten i Docker](tests/sandbox/pipeline.integration.test.ts)                                    |
+| En kø kjører én oppgave om gangen med ett felles kostnadstak, og gir hver oppgave egen gren og pull request                                                                                      | [kø](tests/orchestrator/queue.test.ts), [CLI](tests/cli.test.ts)                                                                                             |
 | Bare filer innenfor kontraktens scope når en pull request. Hver commit og arbeidskopien sjekkes før gjennomgang og igjen før push                                                                | [scope](tests/security/scope.test.ts), [scope med git](tests/security/scope.git.test.ts), [push mot lokal remote](tests/orchestrator/pr.integration.test.ts) |
 | Commiten som pushes, er nøyaktig den som ble sjekket. En endring etter sjekken, endret Git-konfigurasjon eller en base som mangler i remote, stopper pushen                                      | [push mot lokal remote](tests/orchestrator/pr.integration.test.ts), [Git-integritet](tests/security/gitIntegrity.test.ts)                                    |
 | Tekst som matcher et kjent hemmelighetsformat i planen, en commit (patch, melding, forfatter) eller teksten i pull requesten, stopper oppgaven før push                                          | [hemmelighetsskanning](tests/security/secretScan.test.ts), [gitleaks-laget](tests/security/gitleaks.test.ts), [pull request](tests/orchestrator/pr.test.ts)  |
@@ -57,7 +59,7 @@ Se [SECURITY.md](SECURITY.md#known-limitations) for hele listen.
    Det opprettes en separat Git-worktree fra en ny branch med navneformatet `agent/<id>-<forsøk>`. Agentene arbeider aldri direkte i hovedarbeidskopien.
 
 4. **Implementering**
-   Første leverandør i `allowedImplementers` (standard `codex`) som er installert i sandbox-imaget, brukes. En leverandør som ikke kan startes, eller som ikke kan endre filer i sandboxen, hoppes over og registreres som `implementer_unavailable`. Det gjelder Codex under Dockers standard seccomp-profil. Kan ingen tillatt leverandør brukes, stopper `run` før planleggingen; et kall som feiler, er et mislykket forsøk og prøves ikke på nytt med en annen leverandør. Prompten går til CLI-en på stdin, aldri som argument.
+   Første leverandør i `allowedImplementers` (standard `codex`, deretter `claude`) som kan brukes i sandboxen, brukes. En leverandør som ikke er installert i imaget, ikke har nøkkel i miljøet eller ikke kan endre filer der, hoppes over og registreres som `implementer_unavailable`. Det gjelder Codex under Dockers standard seccomp-profil, så da implementerer Claude, og Codex gjennomgår. Før de betalte planleggingskallene sjekker `run` at oppgaven kan nå en pull request med leverandørene som finnes: planlegging, implementerer, primær gjennomgang og uavhengig gjennomgang. Ellers stopper den som `provider_unavailable`; et kall som feiler, er et mislykket forsøk og prøves ikke på nytt med en annen leverandør. Prompten går til CLI-en på stdin, aldri som argument.
    Implementereren kjører i Docker-sandboxen (se [Sikkerhet](#sikkerhet)): bare worktreet er skrivbart, HOME er tom, Git-metadata er skrivebeskyttet uten remotes eller legitimasjon, og all nettverkstrafikk går gjennom en egress-proxy med allowlist for verter. Agenten committer ikke. Orkestratoren kontrollerer at Git-konfigurasjonen er uendret og committer deretter alle endringer i worktreet med fast identitet (`AGENT_COMMIT_NAME`/`AGENT_COMMIT_EMAIL`, standard `nokto-agent`). `--unsafe-host` kjører agentene på verten uten isolasjon og auditeres.
 
 5. **Kodegjennomgang**
@@ -90,6 +92,21 @@ Alle hendelser lagres i en append-only JSONL-auditlogg, `<auditDir>/<id>.jsonl`.
 
 Når scope-vakten, Git-integritetskontrollen eller en flyttet gren stopper et forsøk, skrives commitene fra basen først til en `git bundle` i `<auditDir>/quarantine` (`AGENT_ORCH_QUARANTINE_DIR`), og hendelsen `quarantine_bundle` registrerer sti, SHA-256, gren, head og base. Først da slettes grenen. Kan bundelen ikke skrives, beholdes grenen lokalt (`quarantine_bundle_failed`). Et hemmelighetsfunn skrives aldri til fil: grenen beholdes lokalt i karantene.
 
+### Oppgavekø
+
+`run-queue` kjører flere kontrakter etter hverandre, i rekkefølgen de er oppgitt. Hver oppgave går gjennom den samme flyten som `run`, med egen sandbox, auditlogg, gren og pull request. Ingenting flettes.
+
+```bash
+nokto-agent run-queue --max-cost-usd 10 --tasks tasks/a.yaml tasks/b.yaml tasks/c.yaml
+```
+
+- Alle kontraktene leses og kontrolleres før den første oppgaven starter. En ugyldig fil eller to kontrakter med samme id stopper køen.
+- `--max-cost-usd` er ett tak for hele køen, i tillegg til `constraints.maxCostUsd` i hver oppgave. En oppgave får det som er igjen, og det gjør også hvert Claude-kall (`--max-budget-usd`). Når taket er nådd, stopper oppgaven som kjører, som `run_budget_exceeded` (kan gjenopptas), og resten startes ikke. Taket har de samme hullene som `maxCostUsd` (se [Kostnadskontroll](#kostnadskontroll)); køen advarer om dem før første kall. Taket teller fra null hver gang du kjører kommandoen.
+- En oppgave som feiler, stopper ikke de andre, med mindre `--stop-on-failure` er satt. Køen stopper også når sandboxen ikke kan startes.
+- Kjør samme kommando igjen for å fortsette: oppgaver med pull request hoppes over, og avbrutte oppgaver fortsetter fra lagret steg. En oppgave med endelig feil trenger ny id. En kontrakt som er endret etter at oppgaven startet, avvises.
+- Framdriften skrives til stderr og en JSON-rapport til stdout, med utfall, pull request, feil og kostnad per oppgave. Exit-koden er 0 bare når alle oppgavene har en pull request. Køen har sin egen hashkjedede auditlogg i `<auditDir>/queue`.
+- Alle oppgavene starter fra basegrenen. En oppgave kan ikke bygge på endringen fra en annen før du har flettet den.
+
 ### Feiltyper
 
 En oppgave som stopper, lagrer `failure: { kind, reason, at }`. `status` viser den sammen med `resumable`.
@@ -104,6 +121,7 @@ En oppgave som stopper, lagrer `failure: { kind, reason, at }`. `status` viser d
 | `infra`                | Worktree, Git eller annen infrastruktur feilet                                          | Ja             | Nei                     |
 | `deadline_exceeded`    | `timeoutMinutes` passert                                                                | Ja             | Nei                     |
 | `budget_exceeded`      | `maxCostUsd` eller `maxTotalMinutes` nådd                                               | Nei            | Nei                     |
+| `run_budget_exceeded`  | Køens felles kostnadstak (`run-queue --max-cost-usd`) nådd                              | Ja             | Nei                     |
 | `cancelled`            | `cancel`                                                                                | Nei            | Nei                     |
 | `policy_violation`     | Scope-vakt, hemmelighetsport, Git-integritet, flyttet gren, ingen uavhengig gjennomgang | Nei            | Nei                     |
 | `plan_rejected`        | Planvalideringen avviste planen                                                         | Nei            | Nei                     |
@@ -176,7 +194,7 @@ pytest
 - `GITHUB_TOKEN` for `run` og `resume`: brukes til å verifisere grenbeskyttelsen til basegrenen (lesetilgang til repoet; klassisk grenbeskyttelse krever i tillegg Administration: read) og til å opprette pull requests. Uten token stopper `run` med mindre `--allow-unprotected-base` er gitt. `gh` CLI brukes ikke: `doctor` melder GitHub som tilgjengelig bare når `GITHUB_TOKEN` er satt
 - `GEMINI_API_KEY` hvis Google Gemini skal være tilgjengelig for kodegjennomgang og sekundær gjennomgang. Gemini kalles direkte via det offisielle [Google GenAI SDK](https://github.com/googleapis/js-genai) (`@google/genai`), og modellen settes med `GEMINI_MODEL` (standard `gemini-3.6-flash`)
 
-Codex er valgfritt. Claude kan brukes som eneste implementerer ved å angi:
+En nøkkel for Claude og én for Codex eller Gemini er nok: Codex kan ikke endre filer i sandboxen under Dockers standard seccomp-profil, så Claude implementerer, og den andre gjennomgår uavhengig. Med bare Claude stopper `run` før første modellkall (`requireIndependentReview`). Claude kan settes som eneste implementerer:
 
 ```yaml
 allowedImplementers:
@@ -301,6 +319,7 @@ Kommandoene brukes slik:
 | `plan`                        | Oppretter en implementeringsplan i sandboxen uten filendringer                                                                                                                                                    |
 | `dry-run`                     | Planlegger, validerer og oppretter worktree uten implementering eller pull request. Status lagres i `<stateDir>/dry-run` og overskriver aldri status for en ekte kjøring                                          |
 | `run`                         | Kjører hele leveranseflyten. `--allow-unprotected-base` hopper over kravet til basegrenen og auditeres                                                                                                            |
+| `run-queue`                   | Kjører flere oppgaver etter hverandre med felles kostnadstak og én pull request per oppgave (se [Oppgavekø](#oppgavekø))                                                                                          |
 | `status`                      | Viser alle lagrede oppgaver                                                                                                                                                                                       |
 | `status --task-id <id>`       | Viser full historikk for én oppgave, med feiltype, `resumable` og modellbruk                                                                                                                                      |
 | `resume`                      | Fortsetter en avbrutt oppgave, eller en feilet oppgave med feiltype som kan gjenopptas, fra lagret steg. Tar de samme flaggene som `run`                                                                          |
@@ -310,7 +329,7 @@ Kommandoene brukes slik:
 | `verify`                      | Utfører en frittstående verifisering i sandboxen                                                                                                                                                                  |
 | `audit verify`                | Kontrollerer hashkjeden i alle auditfiler, i én oppgave (`--task-id <id>`) eller i én fil (`--file <sti>`). Skriver JSON per fil med `ok`, `head` og problemene som ble funnet; gir exit-kode 1 når en fil feiler |
 
-`plan`, `dry-run`, `run`, `resume`, `review` og `verify` tar `--unsafe-host`: agentene og verifiseringen kjører da på verten uten sandbox, og det auditeres som `sandbox_disabled`.
+`plan`, `dry-run`, `run`, `run-queue`, `resume`, `review` og `verify` tar `--unsafe-host`: agentene og verifiseringen kjører da på verten uten sandbox, og det auditeres som `sandbox_disabled`.
 
 Kjør CLI direkte fra kildekoden under utvikling:
 
@@ -320,12 +339,13 @@ pnpm run cli -- <kommando>
 
 ## MCP-server
 
-Følgende åtte operasjoner eksponeres som MCP-verktøy over stdio:
+Følgende ni operasjoner eksponeres som MCP-verktøy over stdio:
 
 ```text
 agent_doctor
 agent_plan_task
 agent_run_task
+agent_run_queue
 agent_review_task
 agent_get_status
 agent_resume_task
@@ -333,7 +353,7 @@ agent_cancel_task
 agent_publish_task
 ```
 
-`agent_run_task` og `agent_resume_task` tar `allowUnprotectedBase` og `unsafeHost`, `agent_plan_task` og `agent_review_task` tar `unsafeHost`, `agent_publish_task` tar `allowUnprotectedBase`, og `agent_doctor` tar `baseBranch`, med samme betydning som CLI-flaggene. `agent_doctor` returnerer `{ providers, sandbox, gitleaks }`.
+`agent_run_task`, `agent_run_queue` og `agent_resume_task` tar `allowUnprotectedBase` og `unsafeHost`, `agent_run_queue` tar også `maxCostUsd` og `stopOnFailure`, `agent_plan_task` og `agent_review_task` tar `unsafeHost`, `agent_publish_task` tar `allowUnprotectedBase`, og `agent_doctor` tar `baseBranch`, med samme betydning som CLI-flaggene. `agent_doctor` returnerer `{ providers, sandbox, readiness, gitleaks, telemetry }`. Avbryter klienten `agent_run_queue`, fullføres oppgaven som kjører, og ingen flere startes. `doctor` viser under `readiness` om en kontrakt med standardverdier kan kjøre fra plan til pull request, hvem som implementerer og gjennomgår, og hva som mangler.
 
 Start den bygde MCP-serveren med:
 
@@ -365,7 +385,7 @@ Se `tasks/example.yaml` for et komplett eksempel.
 | `constraints.timeoutMinutes`           | Frist for hver kjøring, fra start eller resume til pull request (standard 30)                   |
 | `constraints.maxTotalMinutes`          | Samlet kjøretid for oppgaven på tvers av `run` og `resume` (1–1440); valgfritt                  |
 | `constraints.maxCostUsd`               | Budsjett for oppgavens modellkostnad, oppgitt eller beregnet; valgfritt                         |
-| `constraints.allowedImplementers`      | Implementeringsagenter som kan brukes                                                           |
+| `constraints.allowedImplementers`      | Implementeringsagenter i prioritert rekkefølge (standard `codex`, deretter `claude`)            |
 | `constraints.reviewers`                | Gjennomgangsleverandører i prioritert rekkefølge (`claude`, `gemini`)                           |
 | `constraints.secondaryReviewers`       | Leverandører for sekundær kontroll i prioritert rekkefølge (`codex`, `gemini`)                  |
 | `constraints.requireIndependentReview` | Feil når ingen gjennomgang kommer fra en annen leverandør enn implementereren (standard `true`) |
@@ -394,7 +414,7 @@ Kjør hele kontrollkjeden samlet:
 pnpm run lint && pnpm run format:check && pnpm run typecheck && pnpm run test && pnpm run build
 ```
 
-Testsuiten har 663 tester i 49 filer: 635 består, og 28 hoppes over fordi de krever ekte leverandør-binærfiler, Docker, en ekte gitleaks-binær eller betalte kall.
+Testsuiten har 717 tester i 52 filer: 687 består, og 30 hoppes over fordi de krever ekte leverandør-binærfiler, Docker, en ekte gitleaks-binær eller betalte kall. [TESTRAPPORT.md](TESTRAPPORT.md) dokumenterer testingen av v2.1.0: kommandoer, miljø, hva hver test beviser, og hva som ikke er testet.
 
 Testene for worktree-isolasjon og verifisering bruker ekte Git-repositorier i midlertidige kataloger, ikke mocks.
 
@@ -438,10 +458,10 @@ Observert direkte ved å kjøre kommandoene mot dette repoet:
 | `pnpm run lint`                                                            | Ren (ESLint)                                             |
 | `pnpm run format:check`                                                    | Ren (Prettier)                                           |
 | `pnpm run typecheck`                                                       | Ren (`tsc --noEmit`)                                     |
-| `pnpm run test`                                                            | 635 bestått, 28 hoppet over (49 testfiler)               |
-| `pnpm run test:coverage`                                                   | 90,93 % linjedekning i `src/` (krav: 85 %)               |
+| `pnpm run test`                                                            | 687 bestått, 30 hoppet over (52 testfiler)               |
+| `pnpm run test:coverage`                                                   | 91,44 % linjedekning i `src/` (krav: 85 %)               |
 | CLI-kontrakttest (claude 2.1.352, codex 0.179.0)                           | 11 bestått                                               |
-| Sandbox-tester med Docker 29.10.2                                          | 41 bestått (6 filer, 12 mot ekte Docker)                 |
+| Sandbox-tester med Docker 29.10.2                                          | 53 bestått (7 filer, 14 mot ekte Docker)                 |
 | gitleaks-tester mot gitleaks 8.28.0                                        | 21 bestått                                               |
 | OTLP-eksport til OpenTelemetry Collector contrib 0.167.0 (manuelt, Docker) | Loggposter og spans mottatt under én trace-ID            |
 | `pnpm run build`                                                           | Fullfører                                                |
@@ -470,6 +490,7 @@ Hvert kall til `claude -p`, `codex exec` og Gemini-API-et er et reelt kall som k
 Følgende innstillinger begrenser ressursbruk:
 
 - `constraints.maxCostUsd` er budsjettet for oppgaven. Før hvert modellkall sjekker orkestratoren rapportert kostnad så langt, og stopper oppgaven som `budget_exceeded` når budsjettet er brukt opp. Hvert Claude-kall får `--max-budget-usd` satt til det minste av `AGENT_CLAUDE_MAX_BUDGET_USD` og det som er igjen av budsjettet.
+- `run-queue --max-cost-usd` er et felles tak for alle oppgavene i en kø. Det sjekkes på samme måte og gjelder i tillegg til `maxCostUsd`. Oppgaven som når taket, stopper som `run_budget_exceeded` og kan gjenopptas.
 - `constraints.timeoutMinutes` er fristen for hver kjøring (start eller resume). Hvert leverandørkall og hver verifiseringskommando får høyst gjenstående tid, og kallet som kjører, stoppes når fristen passeres (`deadline_exceeded`, kan gjenopptas).
 - `constraints.maxTotalMinutes` (valgfritt) er samlet kjøretid for oppgaven på tvers av `run` og `resume`. Tiden mellom kjøringene teller ikke. Når den er brukt opp, stoppes steget som kjører, og oppgaven er endelig (`budget_exceeded`). Er endringen allerede verifisert, avsluttes oppgaven som `completed`, og `publish` åpner pull requesten.
 - `constraints.maxRetries` begrenser antall implementeringsforsøk, og `AGENT_STEP_RETRIES` antall nye forsøk på hvert modellsteg.

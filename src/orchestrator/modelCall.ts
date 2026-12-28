@@ -38,6 +38,17 @@ export class BudgetExceededError extends Error {
   }
 }
 
+/**
+ * Kostnadstaket for denne kjøringen (`maxRunCostUsd`, fra en oppgavekø) er brukt opp.
+ * Oppgavens eget budsjett er det ikke, så oppgaven kan gjenopptas.
+ */
+export class RunBudgetExceededError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'RunBudgetExceededError';
+  }
+}
+
 export function emptyUsage(): TaskUsage {
   return { costUsd: 0, calls: 0, unpricedCalls: 0, inputTokens: 0, outputTokens: 0 };
 }
@@ -61,6 +72,8 @@ export interface TaskRunOptions {
   priorActiveMs?: number;
   /** Budsjett for hele oppgaven (`constraints.maxCostUsd`). Utelatt: ingen grense. */
   maxCostUsd?: number;
+  /** Høyeste kostnad for denne kjøringen alene, uten bruk fra tidligere kjøringer. */
+  maxRunCostUsd?: number;
   /** Bruk fra tidligere kjøringer. Oppdateres på stedet. */
   usage: TaskUsage;
   /** Leser kanselleringsflagget (fra disk: en annen prosess kan sette det). */
@@ -83,6 +96,7 @@ type StopReason = 'cancelled' | 'deadline' | 'total_time';
  *   gjenstående tid. Når den er nådd, avbrytes signalet på samme måte. Med `maxTotalMinutes`
  *   gjelder det som er igjen av oppgavens samlede kjøretid, når det er kortere.
  * - Budsjettet sjekkes før hvert kall, og Claude får `--max-budget-usd` lik det som er igjen.
+ *   Med `maxRunCostUsd` gjelder det minste av oppgavens budsjett og kjøringens tak.
  */
 export class TaskRun {
   private readonly controller = new AbortController();
@@ -94,10 +108,13 @@ export class TaskRun {
   /** Hvilken grense `deadlineAt` kommer fra. */
   private readonly deadlineReason: 'deadline' | 'total_time';
   readonly deadlineAt: number;
+  /** Oppgavens kostnad da kjøringen startet. */
+  private readonly startCostUsd: number;
 
   constructor(private readonly opts: TaskRunOptions) {
     this.now = opts.now ?? Date.now;
     this.startedAt = this.now();
+    this.startCostUsd = opts.usage.costUsd;
     const runMs = opts.timeoutMinutes * 60_000;
     const totalLeftMs =
       opts.maxTotalMinutes === undefined
@@ -170,10 +187,32 @@ export class TaskRun {
     return Math.max(0, this.deadlineAt - this.now());
   }
 
-  /** Gjenstående budsjett i USD, eller undefined uten budsjett. */
+  /** Kostnaden for denne kjøringen så langt. */
+  runCostUsd(): number {
+    return this.opts.usage.costUsd - this.startCostUsd;
+  }
+
+  /** Gjenstående budsjett i USD, for oppgaven og kjøringen, eller undefined uten budsjett. */
   remainingBudgetUsd(): number | undefined {
-    if (this.opts.maxCostUsd === undefined) return undefined;
-    return Math.max(0, this.opts.maxCostUsd - this.opts.usage.costUsd);
+    const left = minDefined(
+      this.opts.maxCostUsd === undefined
+        ? undefined
+        : this.opts.maxCostUsd - this.opts.usage.costUsd,
+      this.opts.maxRunCostUsd === undefined
+        ? undefined
+        : this.opts.maxRunCostUsd - this.runCostUsd()
+    );
+    return left === undefined ? undefined : Math.max(0, left);
+  }
+
+  /** Kaster når kjøringens kostnadstak er brukt opp. */
+  checkRunBudget(): void {
+    if (this.opts.maxRunCostUsd === undefined || this.runCostUsd() < this.opts.maxRunCostUsd) {
+      return;
+    }
+    throw new RunBudgetExceededError(
+      `Kostnadstaket for kjøringen (${this.opts.maxRunCostUsd.toFixed(4)} USD igjen da oppgave "${this.opts.taskId}" startet) er brukt opp: ${this.runCostUsd().toFixed(4)} USD.`
+    );
   }
 
   /** Kaster når oppgaven er kansellert, eller fristen eller samlet kjøretid er nådd. */
@@ -189,12 +228,13 @@ export class TaskRun {
    */
   check(): void {
     this.checkStopped();
-    const budget = this.remainingBudgetUsd();
-    if (budget !== undefined && budget <= 0) {
+    // Oppgavens eget budsjett først: er det brukt opp, er oppgaven endelig.
+    if (this.opts.maxCostUsd !== undefined && this.opts.usage.costUsd >= this.opts.maxCostUsd) {
       throw new BudgetExceededError(
         `Budsjettet for oppgave "${this.opts.taskId}" (${this.opts.maxCostUsd} USD) er brukt opp: ${this.opts.usage.costUsd.toFixed(4)} USD.`
       );
     }
+    this.checkRunBudget();
   }
 
   /**
@@ -362,6 +402,8 @@ export async function callProvider(
   });
   // Avbrutt av signalet: kast årsaken (kansellering eller frist), ikke en leverandørfeil.
   if (stopped || res.aborted) ctx.run?.checkStopped();
+  // Stoppet Claude ved kjøringens kostnadstak, er det ikke et mislykket forsøk på oppgaven.
+  if (!res.ok) ctx.run?.checkRunBudget();
   return res;
 }
 

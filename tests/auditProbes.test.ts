@@ -244,7 +244,7 @@ describe('revisjonsprobe PLAN, STORE, TOKENIZE og DEFAULTS', () => {
     expect(c.constraints).toEqual({
       maxRetries: 2,
       timeoutMinutes: 30,
-      allowedImplementers: ['codex'],
+      allowedImplementers: ['codex', 'claude'],
       reviewers: ['claude', 'gemini'],
       secondaryReviewers: ['codex', 'gemini'],
       requireIndependentReview: true,
