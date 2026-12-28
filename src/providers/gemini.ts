@@ -28,6 +28,12 @@ import type { OrchestratorConfig } from '../config.js';
  * null uten den.
  */
 
+/**
+ * SDK 3 bruker v1 som standard. v1beta beholdes: `-latest`-aliasene og noen `-preview`-modeller
+ * finnes bare der, og GEMINI_MODEL kan være en av dem.
+ */
+const GEMINI_API_VERSION = 'v1beta';
+
 /** Fjerner API-nøkkelen fra en feilmelding før den returneres. */
 function stripApiKey(text: string, apiKey: string): string {
   return text.split(apiKey).join('[GEMINI_API_KEY]');
@@ -62,7 +68,7 @@ export class GeminiProvider implements ModelProvider {
       throw new Error('Gemini kan ikke brukes som implementerer.');
     }
 
-    const ai = new GoogleGenAI({ apiKey });
+    const ai = new GoogleGenAI({ apiKey, apiVersion: GEMINI_API_VERSION });
     const controller = new AbortController();
     let timedOut = false;
     const timer = setTimeout(() => {
@@ -80,6 +86,9 @@ export class GeminiProvider implements ModelProvider {
         contents: req.prompt,
         config: {
           abortSignal: controller.signal,
+          // Ett kall er én betalt forespørsel. SDK 3 sender ellers nye ved CONTINUATION, uten at
+          // budsjettet kontrolleres mellom dem, og bruken går tapt hvis en av dem feiler.
+          automaticContinuation: false,
           ...(req.jsonSchema !== undefined
             ? { responseMimeType: 'application/json', responseJsonSchema: req.jsonSchema }
             : {}),

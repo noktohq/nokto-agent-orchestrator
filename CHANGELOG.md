@@ -6,7 +6,7 @@ Version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- **Node.js 22.12 or later is required** (was 20). `commander` 15 has required it since 1.0.0, and Node.js 20 no longer gets security updates. CI and the Cloud Run image also use Node.js 22.
+- **Node.js 22.13 or later is required** (was 20). `commander` 15 has required 22.12 since 1.0.0, ESLint 10 (development only) requires 22.13, and Node.js 20 no longer gets security updates. CI and the Cloud Run image also use Node.js 22.
 - **Task contracts are read as YAML 1.2** (`js-yaml` 5). Anchors and merge keys (`<<`) work as before. An unquoted date such as `2026-12-28` is now text instead of being rejected in a text field. The YAML 1.1 tags `!!binary`, `!!set`, `!!omap`, `!!pairs` and `!!timestamp`, and lists or objects as keys, are now rejected.
 
 ## 2.1.0 – 2026-12-28

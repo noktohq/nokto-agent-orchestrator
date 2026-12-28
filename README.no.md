@@ -186,7 +186,7 @@ pytest
 
 ## Krav
 
-- Node.js 22.12 eller nyere
+- Node.js 22.13 eller nyere
 - pnpm 9
 - `AGENT_ORCH_REPO_ROOT`: roten av git-repoet orkestratoren arbeider i. En relativ sti tolkes fra arbeidskatalogen. Den har ingen standardverdi: uten den stopper alle kommandoer, også `doctor`
 - Docker, med daemonen på samme vert som orkestratoren, og sandbox-imaget med [`claude`](https://docs.claude.com/claude-code) og [`codex`](https://developers.openai.com/codex) for alle agentroller og verifisering:
