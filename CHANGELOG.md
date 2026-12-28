@@ -2,6 +2,12 @@
 
 Version numbers follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Changed
+
+- **Node.js 22.12 or later is required** (was 20). `commander` 15 has required it since 1.0.0, and Node.js 20 no longer gets security updates. CI and the Cloud Run image also use Node.js 22.
+
 ## 2.1.0 – 2026-12-28
 
 A contract without provider lists now works in the Docker sandbox with a key for Claude and one for Codex or Gemini, and several tasks can run as one queue. There are no breaking changes to the contract format, the commands or the MCP tools.

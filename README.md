@@ -186,7 +186,7 @@ pytest
 
 ## Requirements
 
-- Node.js 20 or later
+- Node.js 22.12 or later
 - pnpm 9
 - `AGENT_ORCH_REPO_ROOT`: the root of the Git repository the orchestrator works in. A relative path is resolved from the working directory. There is no default: without it every command stops, `doctor` included
 - Docker, with the daemon on the same host as the orchestrator, and the sandbox image with [`claude`](https://docs.claude.com/claude-code) and [`codex`](https://developers.openai.com/codex) for all agent roles and verification:
@@ -267,7 +267,7 @@ pnpm exec tsx --env-file=.env src/cli.ts doctor
 npm install github:noktohq/nokto-agent-orchestrator
 ```
 
-This requires npm 11 (`npm install -g npm@11`). npm 10, which comes with Node.js 20 and 22, stops with `Cannot read properties of null (reading 'edgesOut')`.
+This requires npm 11 (`npm install -g npm@11`). npm 10, which comes with Node.js 22, stops with `Cannot read properties of null (reading 'edgesOut')`.
 
 The `prepare` script builds the package automatically when installed directly from Git.
 
