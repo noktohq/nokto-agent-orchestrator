@@ -77,7 +77,7 @@ const UNSAFE_HOST_DESCRIPTION =
  * testene kobler den til en klient i samme prosess.
  */
 export function createMcpServer(): McpServer {
-  const server = new McpServer({ name: 'nokto-agent-orchestrator', version: '2.0.0' });
+  const server = new McpServer({ name: 'nokto-agent-orchestrator', version: '2.0.1' });
 
   server.registerTool(
     'agent_doctor',

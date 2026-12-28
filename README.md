@@ -57,7 +57,7 @@ See [SECURITY.md](SECURITY.md#known-limitations) for the full list.
    A separate Git worktree is created from a new branch using the naming format `agent/<id>-<attempt>`. Agents never work directly in the main working copy.
 
 4. **Implementation**
-   The first provider in `allowedImplementers` (default `codex`) that is installed in the sandbox image is used. A provider that cannot be started is skipped and recorded as `implementer_unavailable`; a run that fails is a failed attempt and is not retried with another provider. The prompt goes to the CLI on stdin, never as an argument.
+   The first provider in `allowedImplementers` (default `codex`) that is installed in the sandbox image is used. A provider that cannot be started, or cannot change files in the sandbox, is skipped and recorded as `implementer_unavailable`. That applies to Codex under Docker's default seccomp profile. When no allowed provider can be used, `run` stops before planning; a run that fails is a failed attempt and is not retried with another provider. The prompt goes to the CLI on stdin, never as an argument.
    The implementer runs in the Docker sandbox (see [Security](#security)): only the worktree is writable, HOME is empty, Git metadata is read-only without remotes or credentials, and all network traffic goes through an egress proxy with a host allowlist. The agent does not commit. The orchestrator checks that the Git configuration is unchanged and then commits every change in the worktree with a fixed identity (`AGENT_COMMIT_NAME`/`AGENT_COMMIT_EMAIL`, default `nokto-agent`). `--unsafe-host` runs the agents on the host without isolation and is audited.
 
 5. **Code review**

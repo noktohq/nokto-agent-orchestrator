@@ -2,17 +2,30 @@
 
 Version numbers follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 2.0.1 – 2026-12-28
+
+Fixes a fault in 2.0.0 found by the first real model calls: Codex, the default implementer, cannot change files in the Docker sandbox. There are no breaking changes.
+
+Upgrading: a contract that allows only Codex as implementer, or that leaves out `constraints.allowedImplementers`, now stops before planning in the sandbox. Set `allowedImplementers: [codex, claude]` or `[claude]`, and keep Codex or Gemini in `secondaryReviewers`.
 
 ### Fixed
 
-- **Codex as implementer in the Docker sandbox no longer ends in a paid call without changes.** Docker's default seccomp profile blocks the user namespace that Codex's own sandbox needs, so Codex cannot change files there. This affects every 2.0.0 task that uses Codex as implementer, which is the default. The orchestrator now detects it without a model call, uses the next provider in `constraints.allowedImplementers`, and stops before planning when there is none. Set `allowedImplementers: [codex, claude]` or `[claude]`.
+- **Codex as implementer in the Docker sandbox no longer ends in a paid call without changes.** Docker's default seccomp profile blocks the user namespace that Codex's own sandbox needs. In 2.0.0, Codex answers with exit 0 and no changed file. The orchestrator now detects this without a model call, uses the next provider in `constraints.allowedImplementers`, and stops before planning when there is none. The container restrictions are unchanged, so Codex still cannot implement there; it can still review.
 - `run` stops before the paid planning calls when no allowed implementer is installed. It used to stop after them.
 
 ### Added
 
 - `doctor` and `agent_doctor` report `sandbox.codexWriteBlocker`.
 - The E2E smoke test also allows Claude as implementer, so Claude and Codex are both called when Codex can only review.
+
+### Verified with real model calls
+
+- Codex as secondary reviewer, against 2.0.0 in the sandbox: five reviews gave the expected outcome. OpenAI accepts the review schema, and Codex needs no host beyond the default allowlist with an API key.
+
+### Not verified
+
+- An end-to-end run from contract to pull request with real model calls. The weekly smoke test is in place but has not run.
+- Claude in any role and Gemini, with real model calls.
 
 ## 2.0.0 – 2026-12-27
 

@@ -6,8 +6,8 @@ repo: noktohq/nokto-agent-orchestrator
 state: active
 phase: v1 i bruk; P0 og P1-1 til P1-7 flettet til main etter revisjon desember 2026
 now: 'v2.0.0 er utgitt (tag på 7607287). Delvis E2E-test med ekte Codex-kall 2026-12-28 fant at Codex, som er
-  standard implementerer, ikke kan endre filer i Docker-sandboxen. Rettelse for v2.0.1 ligger på arbeidsgrenen.
-  Hele kjeden til PR med ekte Claude er ikke kjørt'
+  standard implementerer, ikke kan endre filer i Docker-sandboxen. Rettelsen er på main (8435989), og v2.0.1 er
+  klargjort, men ikke tagget. Hele kjeden til PR med ekte Claude er ikke kjørt'
 next:
   - 'Verifiser med ekte modellkall: Claude (plan, planvalidering, implementering, gjennomgang) og Gemini
     responseJsonSchema med type-lister og additionalProperties. Codex er verifisert som sekundær kontroll'
@@ -21,6 +21,8 @@ next:
     testkommandoen på main (50ca7bb), men uten ruleset. Gjenstår: ruleset på main der, token, miljøet
     e2e-smoke og E2E_REPO (RUNBOOK: E2E-røyktest), og første kjøring for hånd'
 waiting:
+  - 'Eier godkjenner utgivelse av v2.0.1. Deretter: tag på merge-commiten, GitHub-utgivelse, og nettsiden og
+    OG-bildet til v2.0.1 (RUNBOOK: Utgivelse). Steg 1 der, grønn røyktest, er ikke oppfylt'
   - 'Eier aktiverer ruleset på main (Settings → Rules: PR med minst 1 godkjenning, Block force pushes).
     Preflight stopper run/resume mot main til dette er gjort; verifiser med doctor --base-branch main.
     Sjekket 2026-12-27: ingen rulesets, og main har ingen klassisk grenbeskyttelse'
@@ -34,7 +36,7 @@ done:
       neste i allowedImplementers brukes, og run stopper før betalt planlegging når ingen kan brukes. Nytt
       OG-bilde for v2.0.0 i docs/social-preview.png'
     at: '2026-12-28'
-    evidence: 'Ikke flettet. vitest 49 filer, 635 bestått, 28 hoppet over; linjedekning 90,93 % i src/; 41
+    evidence: 'PR #31, merge-commit 8435989 på main; CI og Pages grønne. vitest 49 filer, 635 bestått, 28 hoppet over; linjedekning 90,93 % i src/; 41
       sandbox-tester mot Docker 29.10.2; 11 CLI-kontrakttester; 21 gitleaks-tester. Mot v2.0.0 ga to ekte
       Codex-implementeringer exit 0 uten endret fil, og fem ekte Codex-gjennomganger ga riktig utfall'
   - what: 'v2.0.0 utgitt: CHANGELOG.md, tag, GitHub-utgivelse og docs/index.html. Installasjon fra GitHub med
