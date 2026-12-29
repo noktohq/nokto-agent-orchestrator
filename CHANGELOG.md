@@ -9,6 +9,10 @@ Version numbers follow [Semantic Versioning](https://semver.org/).
 - **Node.js 22.13 or later is required** (was 20). `commander` 15 has required 22.12 since 1.0.0, ESLint 10 (development only) requires 22.13, and Node.js 20 no longer gets security updates. CI and the Cloud Run image also use Node.js 22.
 - **Task contracts are read as YAML 1.2** (`js-yaml` 5). Anchors and merge keys (`<<`) work as before. An unquoted date such as `2026-12-28` is now text instead of being rejected in a text field. The YAML 1.1 tags `!!binary`, `!!set`, `!!omap`, `!!pairs` and `!!timestamp`, and lists or objects as keys, are now rejected.
 
+### Fixed
+
+- **Codex can log in to the sandbox with only `OPENAI_API_KEY` set.** The CLI reads `CODEX_API_KEY` alone, so the key is now passed under that name too when `CODEX_API_KEY` is missing. `doctor` already reported the key as sufficient, but the task stopped with "Not logged in" in the Codex review, after paid Claude calls. Nothing changes with `--unsafe-host`.
+
 ## 2.1.0 – 2026-12-28
 
 A contract without provider lists now works in the Docker sandbox with a key for Claude and one for Codex or Gemini, and several tasks can run as one queue. There are no breaking changes to the contract format, the commands or the MCP tools.

@@ -106,6 +106,18 @@ export const CONTAINER_AGENT_PASS_ENV: readonly string[] = [
   'CODEX_API_KEY',
 ];
 
+/**
+ * Miljøet agent-containeren får leverandørvariablene fra. Codex CLI logger ikke inn med
+ * `OPENAI_API_KEY`, bare med `CODEX_API_KEY`, så den siste fylles fra den første når den mangler.
+ * Gjelder bare containeren, der HOME er tom: på verten ville nøkkelen overstyrt innloggingen
+ * brukeren har i `~/.codex`.
+ */
+export function containerAgentEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const openaiKey = base.OPENAI_API_KEY ?? '';
+  if ((base.CODEX_API_KEY ?? '').trim() !== '' || openaiKey.trim() === '') return base;
+  return { ...base, CODEX_API_KEY: openaiKey };
+}
+
 /** Variablene en agent-CLI kan autentisere seg med i containeren, der HOME er tom. */
 const AGENT_CREDENTIAL_ENV = {
   claude: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN'],

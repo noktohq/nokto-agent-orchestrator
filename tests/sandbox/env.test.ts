@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   agentEnv,
   CONTAINER_AGENT_PASS_ENV,
+  containerAgentEnv,
   dockerCliEnv,
   missingAgentCredential,
   verifyEnv,
@@ -81,6 +82,25 @@ describe('dockerCliEnv', () => {
       DOCKER_HOST: 'unix:///run/docker.sock',
       ANTHROPIC_API_KEY: 'k',
     });
+  });
+});
+
+describe('containerAgentEnv', () => {
+  it('gir Codex OPENAI_API_KEY som CODEX_API_KEY, som er den eneste CLI-en logger inn med', () => {
+    const base = { OPENAI_API_KEY: 'o' };
+    expect(containerAgentEnv(base)).toEqual({ OPENAI_API_KEY: 'o', CODEX_API_KEY: 'o' });
+    expect(base).toEqual({ OPENAI_API_KEY: 'o' });
+    expect(containerAgentEnv({ OPENAI_API_KEY: 'o', CODEX_API_KEY: ' ' }).CODEX_API_KEY).toBe('o');
+  });
+
+  it('lar en egen CODEX_API_KEY stå, og finner ikke på en nøkkel', () => {
+    const own = { OPENAI_API_KEY: 'o', CODEX_API_KEY: 'c' };
+    expect(containerAgentEnv(own)).toEqual(own);
+    expect(containerAgentEnv({ OPENAI_API_KEY: ' ' })).not.toHaveProperty('CODEX_API_KEY');
+  });
+
+  it('gjelder ikke på verten, der nøkkelen ville overstyrt innloggingen i ~/.codex', () => {
+    expect(agentEnv({ OPENAI_API_KEY: 'o' })).not.toHaveProperty('CODEX_API_KEY');
   });
 });
 
