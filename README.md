@@ -420,7 +420,7 @@ Run the complete validation chain:
 pnpm run lint && pnpm run format:check && pnpm run typecheck && pnpm run test && pnpm run build
 ```
 
-The suite has 717 tests in 52 files: 687 pass and 30 are skipped because they need real provider binaries, Docker, a real gitleaks binary or paid calls. [TESTRAPPORT.md](TESTRAPPORT.md) (Norwegian) documents how v2.1.0 was tested: commands, environment, what each test proves and what has not been tested.
+The suite has 726 tests in 52 files: 696 pass and 30 are skipped because they need real provider binaries, Docker, a real gitleaks binary or paid calls. [TESTRAPPORT.md](TESTRAPPORT.md) (Norwegian) documents how v2.1.0 was tested: commands, environment, what each test proves and what has not been tested.
 
 The worktree-isolation and verification tests use real Git repositories in temporary directories, not mocks.
 
@@ -464,7 +464,7 @@ Directly observed by running the commands below against this repository:
 | `pnpm run lint`                                                         | Clean (ESLint)                                            |
 | `pnpm run format:check`                                                 | Clean (Prettier)                                          |
 | `pnpm run typecheck`                                                    | Clean (`tsc --noEmit`)                                    |
-| `pnpm run test`                                                         | 687 passed, 30 skipped (52 test files)                    |
+| `pnpm run test`                                                         | 696 passed, 30 skipped (52 test files)                    |
 | `pnpm run test:coverage`                                                | 91.44 % line coverage in `src/` (requirement: 85 %)       |
 | CLI contract test (claude 2.1.352, codex 0.179.0)                       | 11 passed                                                 |
 | Sandbox tests with Docker 29.10.2                                       | 53 passed (7 files, 14 against real Docker)               |

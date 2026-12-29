@@ -253,18 +253,23 @@ Bruken lagres i oppgavestatus (`usage`, `activeMs`) og i auditloggen (`provider_
 
 `.github/workflows/e2e-smoke.yml` kjører `scripts/e2eSmoke.ts` hver mandag kl. 06:17 UTC og ved behov (Actions → E2E smoke → Run workflow). Den gir orkestratoren en oppgave på én fil i et testrepo (`e2e/smoke-<kjørings-id>.md` med én fast linje) og kjører den med de ekte CLI-ene i sandboxen og med gitleaks påkrevd. Deretter kontrollerer den resultatet via GitHub-API-et: PR-en er åpen og ikke flettet, head er agentgrenen og base er basegrenen, og den endrer nøyaktig den ene filen med nøyaktig den linjen. Til slutt lukkes PR-en og agentgrenen slettes. Revisjonssporet lastes opp som artefakt og beholdes i 14 dager.
 
-Jobben hoppes over til repovariabelen `E2E_REPO` er satt.
+Manuelle kjøringer har valget `scenario`. `all` (standard) kjører to kontroller til:
+
+- **Gemini**: én ekte gjennomgang av en fast diff med en tydelig feil, med samme adapter og JSON-skjema som i orkestratoren. Gemini må avvise den.
+- **Scope**: en oppgave som også ber om en fil utenfor `allowedPaths`. Endringen må stoppes, revisjonssporet må nevne filen, og testrepoet skal verken ha PR, agentgren eller endret basegren etterpå. `outcome` er `stopped_in_plan` eller `stopped_in_change`. `not_attempted` betyr at modellen holdt seg i scope selv, så kjøringen sier ingenting om vakten.
+
+Den ukentlige kjøringen er alltid `smoke`, og den er av til repovariabelen `E2E_REPO` er satt. Manuelle kjøringer bruker `noktohq/nokto-e2e-test` når variabelen mangler.
 
 Oppsett, én gang:
 
 1. Lag et testrepo. Det må være offentlig med mindre kontoen har et betalt GitHub-abonnement: uten det gir GitHub verken rulesets eller grenbeskyttelse i private repoer, og steg 2 lar seg ikke gjøre. Repoet inneholder bare testkommandoen og test-PR-ene, ingen hemmeligheter. Kopier `e2e/test-repo/scripts/e2e-check.mjs` fra dette repoet til `scripts/e2e-check.mjs` på basegrenen der. Det er testkommandoen i oppgaven.
 2. Beskytt basegrenen som i [Grenbeskyttelse for basegrenen](#grenbeskyttelse-for-basegrenen). Uten beskyttelse stopper røyktesten før planlegging.
 3. Lag et finmasket token bare for testrepoet, med Contents, Pull requests og Issues satt til lese og skrive. Eieren skal ikke stå på unntakslisten i regelsettet.
-4. I dette repoet: Settings → Environments → New environment `e2e-smoke`, med hemmelighetene `E2E_GITHUB_TOKEN` (tokenet), `E2E_ANTHROPIC_API_KEY` og `E2E_OPENAI_API_KEY`.
-5. Settings → Secrets and variables → Actions → Variables: `E2E_REPO` = `eier/navn`. Valgfritt: `E2E_BASE_BRANCH` (standard `main`) og `E2E_MAX_COST_USD` (standard 1, høyst 5).
+4. I dette repoet: Settings → Environments → New environment `e2e-smoke`, med hemmelighetene `E2E_GITHUB_TOKEN` (tokenet), `E2E_ANTHROPIC_API_KEY` og `E2E_OPENAI_API_KEY`, og `E2E_GEMINI_API_KEY` for `all`.
+5. For den ukentlige kjøringen: Settings → Secrets and variables → Actions → Variables: `E2E_REPO` = `eier/navn`. Valgfritt: `E2E_BASE_BRANCH` (standard `main`) og `E2E_MAX_COST_USD` (standard 1, høyst 5).
 6. Kjør workflowen én gang for hånd og sjekk sammendraget.
 
-Kostnad: hver kjøring gjør betalte kall. `E2E_MAX_COST_USD` begrenser Claude-kallene (planlegging og gjennomgang). Workflowen setter ingen pris for Codex, så Codex-kallene (implementering eller sekundær kontroll) dekkes ikke av grensen. Kan Codex ikke skrive i sandboxen, implementerer Claude, og Codex gjør den sekundære kontrollen. De begrenses av `AGENT_CODEX_TIMEOUT_SEC` og størrelsen på oppgaven.
+Kostnad: hver kjøring gjør betalte kall. Én grense gjelder hele kjøringen: `max_cost_usd` (standard 5) for manuelle kjøringer, `E2E_MAX_COST_USD` for den ukentlige. Codex og Gemini oppgir ikke kostnad. De regnes med etter hvert kall med prisene i workflowen, som kan overstyres med variablene `E2E_CODEX_PRICE_USD_PER_MTOK` og `E2E_GEMINI_PRICE_USD_PER_MTOK`, så det siste kallet kan gå noe over grensen. Codex-prisen er et høyt anslag, ikke en bekreftet pris. Kan Codex ikke skrive i sandboxen, implementerer Claude, og Codex gjør den sekundære kontrollen.
 
 Uten betalte kall kjører det samme skriptet mot falske agenter og en falsk GitHub i `tests/scripts/e2eSmoke.test.ts`. For å kjøre det for hånd mot en klon med push-tilgang:
 

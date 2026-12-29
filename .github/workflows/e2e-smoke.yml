@@ -5,10 +5,14 @@ name: E2E smoke
 # through the GitHub API (scripts/e2eSmoke.ts). The PR is closed and the branch deleted
 # afterwards.
 #
-# This makes PAID model calls. E2E_MAX_COST_USD (default 1 USD, at most 5) caps the Claude
-# calls (planning, review). Codex reports no price, so the implementation call is not covered
-# by the cap; it is limited by AGENT_CODEX_TIMEOUT_SEC and the one-file task.
-# It runs only when the repository variable E2E_REPO is set. Secrets live in the
+# The scenario `all` (manual runs only) adds one real Gemini review and a task that asks for a
+# file outside its allowed paths, which must be stopped.
+#
+# This makes PAID model calls. One limit covers the whole run: the input max_cost_usd, or
+# E2E_MAX_COST_USD for the weekly run (default 1 USD, at most 5). Codex and Gemini report no
+# price, so their calls are counted with the prices below, after each call. The last call can
+# therefore go somewhat over the limit.
+# The weekly run is off until the repository variable E2E_REPO is set. Secrets live in the
 # `e2e-smoke` environment. Setup: RUNBOOK.md, section "E2E smoke test".
 
 on:
@@ -16,6 +20,15 @@ on:
     - cron: '17 6 * * 1' # Mondays 06:17 UTC
   workflow_dispatch:
     inputs:
+      scenario:
+        description: smoke = one task to PR; all = also Gemini and the out-of-scope task
+        type: choice
+        options: [all, smoke]
+        default: all
+      max_cost_usd:
+        description: Cost limit in USD for the whole run (at most 5)
+        type: string
+        default: '5'
       keep_pr:
         description: Leave the PR and the agent branch open
         type: boolean
@@ -31,9 +44,9 @@ concurrency:
 jobs:
   smoke:
     name: Task to PR against the test repository
-    if: github.repository == 'noktohq/nokto-agent-orchestrator' && vars.E2E_REPO != ''
+    if: github.repository == 'noktohq/nokto-agent-orchestrator' && (vars.E2E_REPO != '' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 50
     environment: e2e-smoke
     steps:
       - uses: actions/checkout@v4
@@ -57,9 +70,12 @@ jobs:
           E2E_GITHUB_TOKEN: ${{ secrets.E2E_GITHUB_TOKEN }}
           E2E_ANTHROPIC_API_KEY: ${{ secrets.E2E_ANTHROPIC_API_KEY }}
           E2E_OPENAI_API_KEY: ${{ secrets.E2E_OPENAI_API_KEY }}
+          E2E_GEMINI_API_KEY: ${{ secrets.E2E_GEMINI_API_KEY }}
+          SCENARIO: ${{ inputs.scenario || 'smoke' }}
         run: |
           missing=""
-          for name in E2E_GITHUB_TOKEN E2E_ANTHROPIC_API_KEY E2E_OPENAI_API_KEY; do
+          for name in E2E_GITHUB_TOKEN E2E_ANTHROPIC_API_KEY E2E_OPENAI_API_KEY \
+            $([ "$SCENARIO" = all ] && echo E2E_GEMINI_API_KEY); do
             [ -n "${!name}" ] || missing="$missing $name"
           done
           if [ -n "$missing" ]; then
@@ -93,24 +109,31 @@ jobs:
       - name: Check out the test repository
         uses: actions/checkout@v4
         with:
-          repository: ${{ vars.E2E_REPO }}
+          repository: ${{ vars.E2E_REPO || 'noktohq/nokto-e2e-test' }}
           token: ${{ secrets.E2E_GITHUB_TOKEN }}
           ref: ${{ vars.E2E_BASE_BRANCH || 'main' }}
           path: e2e-target
           fetch-depth: 0
 
       - name: Smoke test
-        run: pnpm exec tsx scripts/e2eSmoke.ts
+        run: pnpm exec tsx scripts/e2eSmoke.ts | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
         env:
           E2E_REPO_DIR: ${{ github.workspace }}/e2e-target
-          E2E_REPO: ${{ vars.E2E_REPO }}
+          E2E_REPO: ${{ vars.E2E_REPO || 'noktohq/nokto-e2e-test' }}
+          E2E_SCENARIO: ${{ inputs.scenario || 'smoke' }}
           E2E_BASE_BRANCH: ${{ vars.E2E_BASE_BRANCH || 'main' }}
-          E2E_MAX_COST_USD: ${{ vars.E2E_MAX_COST_USD || '1' }}
+          E2E_MAX_COST_USD: ${{ inputs.max_cost_usd || vars.E2E_MAX_COST_USD || '1' }}
           E2E_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
           E2E_KEEP_PR: ${{ inputs.keep_pr && '1' || '0' }}
           GITHUB_TOKEN: ${{ secrets.E2E_GITHUB_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.E2E_ANTHROPIC_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.E2E_OPENAI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.E2E_GEMINI_API_KEY }}
+          # Counted against the limit. Codex: a high estimate, because the CLI's default model is
+          # not known here. Gemini 3.6 Flash: Google's list price from 1 January 2027.
+          AGENT_CODEX_PRICE_USD_PER_MTOK: ${{ vars.E2E_CODEX_PRICE_USD_PER_MTOK || 'input=10,output=50,cached=1' }}
+          AGENT_GEMINI_PRICE_USD_PER_MTOK: ${{ vars.E2E_GEMINI_PRICE_USD_PER_MTOK || 'input=1.5,output=7.5' }}
           AGENT_SANDBOX_IMAGE: nokto-agent-sandbox:e2e
           AGENT_GITLEAKS: required
           AGENT_GITLEAKS_BIN: ${{ runner.temp }}/gitleaks/gitleaks

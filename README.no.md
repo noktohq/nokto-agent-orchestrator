@@ -418,7 +418,7 @@ Kjør hele kontrollkjeden samlet:
 pnpm run lint && pnpm run format:check && pnpm run typecheck && pnpm run test && pnpm run build
 ```
 
-Testsuiten har 717 tester i 52 filer: 687 består, og 30 hoppes over fordi de krever ekte leverandør-binærfiler, Docker, en ekte gitleaks-binær eller betalte kall. [TESTRAPPORT.md](TESTRAPPORT.md) dokumenterer testingen av v2.1.0: kommandoer, miljø, hva hver test beviser, og hva som ikke er testet.
+Testsuiten har 726 tester i 52 filer: 696 består, og 30 hoppes over fordi de krever ekte leverandør-binærfiler, Docker, en ekte gitleaks-binær eller betalte kall. [TESTRAPPORT.md](TESTRAPPORT.md) dokumenterer testingen av v2.1.0: kommandoer, miljø, hva hver test beviser, og hva som ikke er testet.
 
 Testene for worktree-isolasjon og verifisering bruker ekte Git-repositorier i midlertidige kataloger, ikke mocks.
 
@@ -462,7 +462,7 @@ Observert direkte ved å kjøre kommandoene mot dette repoet:
 | `pnpm run lint`                                                            | Ren (ESLint)                                             |
 | `pnpm run format:check`                                                    | Ren (Prettier)                                           |
 | `pnpm run typecheck`                                                       | Ren (`tsc --noEmit`)                                     |
-| `pnpm run test`                                                            | 687 bestått, 30 hoppet over (52 testfiler)               |
+| `pnpm run test`                                                            | 696 bestått, 30 hoppet over (52 testfiler)               |
 | `pnpm run test:coverage`                                                   | 91,44 % linjedekning i `src/` (krav: 85 %)               |
 | CLI-kontrakttest (claude 2.1.352, codex 0.179.0)                           | 11 bestått                                               |
 | Sandbox-tester med Docker 29.10.2                                          | 53 bestått (7 filer, 14 mot ekte Docker)                 |
