@@ -39,11 +39,17 @@ const implement = {
 };
 const approve = { structured: { approved: true, findings: [] } };
 
-/** Modellkall går til den falske agenten; `--version` og `codex sandbox` til den ekte CLI-en. */
+/**
+ * Modellkall går til den falske agenten; `--version` og `codex sandbox` til den ekte CLI-en.
+ * Som ekte Codex 0.179.0 krever den falske `CODEX_API_KEY`: `OPENAI_API_KEY` er ingen innlogging.
+ */
 function wrapper(cli: 'claude' | 'codex'): string {
   return [
     '#!/bin/sh',
     `case "$1" in --version|sandbox) exec /opt/fake/${cli}-real "$@" ;; esac`,
+    ...(cli === 'codex'
+      ? ['[ -n "$CODEX_API_KEY" ] || { echo "Error: Not logged in." >&2; exit 1; }']
+      : []),
     'cp /opt/fake/scenario.json "$HOME/scenario.json"',
     `exec node /opt/fake/fake-agent.mjs ${cli} "$HOME/scenario.json" "$@"`,
     '',

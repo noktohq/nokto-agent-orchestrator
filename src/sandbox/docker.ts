@@ -6,7 +6,12 @@ import { PKG_ROOT, type OrchestratorConfig } from '../config.js';
 import { runCommand } from '../providers/exec.js';
 import { gitCommonDir } from '../security/gitIntegrity.js';
 import { assertCommandAllowed } from '../security/allowlist.js';
-import { CONTAINER_AGENT_PASS_ENV, dockerCliEnv, missingAgentCredential } from './env.js';
+import {
+  CONTAINER_AGENT_PASS_ENV,
+  containerAgentEnv,
+  dockerCliEnv,
+  missingAgentCredential,
+} from './env.js';
 import { sanitizedGitConfig } from './gitConfig.js';
 import {
   SandboxUnavailableError,
@@ -591,9 +596,10 @@ export class DockerSandbox implements Runner {
       },
       ...(req.writableDirs ?? []).map((d) => ({ source: d, target: d, readOnly: false })),
     ];
+    const agentVars = containerAgentEnv();
     const passEnv =
       req.purpose === 'agent'
-        ? CONTAINER_AGENT_PASS_ENV.filter((n) => (process.env[n] ?? '') !== '')
+        ? CONTAINER_AGENT_PASS_ENV.filter((n) => (agentVars[n] ?? '') !== '')
         : [];
     const name = `nokto-${shortId(this.taskId)}-${req.purpose}-${randomBytes(4).toString('hex')}`;
     const args = buildContainerArgv({
@@ -617,7 +623,7 @@ export class DockerSandbox implements Runner {
         repoRoot: req.cwd,
         timeoutMs: req.timeoutMs,
         skipAllowlist: true,
-        env: dockerCliEnv(passEnv),
+        env: dockerCliEnv(passEnv, agentVars),
         ...(req.input !== undefined ? { input: req.input } : {}),
         ...(req.signal !== undefined ? { signal: req.signal } : {}),
       });
