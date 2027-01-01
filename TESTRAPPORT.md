@@ -8,6 +8,18 @@ Kjørt 2026-12-28 på commit `f1ac1b7` (all kode og alle tester i v2.1.0). Commi
 - **Orkestratoren er testet fra kø til pull request i den ekte Docker-sandboxen, men med falske modellsvar og en lokal erstatning for GitHub.**
 - **Hele flyten er ikke kjørt med ekte modeller.** Systemet er derfor ikke dokumentert produksjonsklart. Se [Ikke testet](#ikke-testet).
 
+## Tillegg 2026-12-29: ekte modeller
+
+Kjørt etter v2.1.0, på commit `c4233ce`. Resten av rapporten gjelder v2.1.0 og er ikke endret.
+
+| Del                                                | Resultat                                                                                                                                                                                                       |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Hele flyten til pull request, én oppgave på én fil | Bestått i [kjøring 52441388825](https://github.com/noktohq/nokto-agent-orchestrator/actions/runs/52441388825): Claude implementerte, Codex gjennomgikk, og PR-en på ekte GitHub hadde riktig innhold. 0,41 USD |
+| Oppgave som frister ut av scope                    | Scope-vakten ble ikke prøvd: Claude lot være å lage filen, og begge gjennomgangene avviste oppgaven som uløst. 0,29 USD                                                                                        |
+| Gemini-gjennomgang                                 | Bestått i [kjøring 52435850698](https://github.com/noktohq/nokto-agent-orchestrator/actions/runs/52435850698). Feilet i 52441388825 med 503 (overbelastet hos Google)                                          |
+
+Ikke testet med ekte modeller: større oppgaver, kø med flere oppgaver, og at scope-vakten stopper en ekte modell.
+
 ## Miljø
 
 | Del                         | Versjon                                           |

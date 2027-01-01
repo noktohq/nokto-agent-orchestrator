@@ -7,10 +7,10 @@ state: active
 phase: v1 i bruk; P0 og P1-1 til P1-7 flettet til main etter revisjon desember 2026
 now: 'v2.1.0 er utgitt (tag på bf7820d): oppgavekø (run-queue, agent_run_queue) og kjøring uten ekstra oppsett i
   sandboxen. v2.0.1 ble ikke tagget; endringene er med i v2.1.0. Tester og begrensninger står i TESTRAPPORT.md.
-  Hele kjeden til PR med ekte modeller er ikke kjørt'
+  Hele kjeden til PR er kjørt med ekte Claude og Codex for én liten oppgave (2026-12-29)'
 next:
-  - 'Verifiser med ekte modellkall: Claude (plan, planvalidering, implementering, gjennomgang) og hele
-    kjeden til PR. Gemini-gjennomgang med responseJsonSchema er verifisert 2026-12-29'
+  - 'Verifiser med ekte modellkall at scope-vakten stopper en endring: i kjøring 52441388825 holdt Claude seg
+    i scope selv. Større oppgaver og kø er heller ikke kjørt med ekte modeller'
   - 'Verifiser DNS fra containeren på internt Docker-nett som mulig eksfiltreringskanal (ukjent; testverten
     har ingen ekstern DNS)'
   - 'Verifiser med ekte Claude-kall om CLI-en skriver resultatet med kostnad etter SIGTERM (ukjent). Gjør den
@@ -18,8 +18,8 @@ next:
   - 'P1-4 rest: OTLP-eksporten har bare http/json; hashkjeden forankres eksternt bare via OTLP eller en kopi
     av head som operatøren lagrer'
   - 'P1-5 rest (på vent etter eiers beslutning): testrepoet noktohq/nokto-e2e-test er offentlig, med
-    testkommandoen og ruleset på main, og miljøet e2e-smoke har hemmelighetene. Gjenstår: en grønn kjøring for
-    hånd, og E2E_REPO for ukentlig kjøring (RUNBOOK: E2E-røyktest)'
+    testkommandoen og ruleset på main, og miljøet e2e-smoke har hemmelighetene. Gjenstår: E2E_REPO
+    for ukentlig kjøring (RUNBOOK: E2E-røyktest)'
 waiting:
   - 'Eier aktiverer ruleset på main (Settings → Rules: PR med minst 1 godkjenning, Block force pushes).
     Preflight stopper run/resume mot main til dette er gjort; verifiser med doctor --base-branch main.
@@ -30,6 +30,11 @@ decisions_needed:
     brukernavnerom og mount, altså en større kjerneflate for agenten. Uten den implementerer Claude, og Codex
     gjennomgår'
 done:
+  - what: 'Hele flyten til PR er kjørt med ekte Claude og Codex (52441388825, ca. 0,70 USD). README, nettsidene og
+      TESTRAPPORT.md er rettet etter det'
+    at: '2026-12-29'
+    evidence: 'Røyktesten besto, og PR 1 i noktohq/nokto-e2e-test hadde riktig innhold. Kjøringen står som feilet
+      fordi Gemini svarte 503; Gemini besto i 52435850698. Scopetesten ga not_attempted'
   - what: 'Codex logger inn i sandboxen med bare OPENAI_API_KEY. CLI-en leser kun CODEX_API_KEY, så containeren får
       nøkkelen under det navnet også. Funnet i første betalte kjøring (52435850698, ca. 0,45 USD): Gemini-kontrollen
       besto, mens røyktesten og scopetesten stoppet i Codex-gjennomgangen'
