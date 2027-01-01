@@ -47,7 +47,7 @@ Not guaranteed:
 - **A complete cost limit.** Codex and Gemini calls count against the budget only when you set their price, and then as an estimate. A call stopped by timeout, deadline or cancellation is counted, but its cost is ukjent unless the provider managed to report it. `unpricedCalls` shows how many calls lack a complete cost.
 - **A tamper-proof audit log.** The hash chain shows a changed, removed, inserted or reordered line. Someone with write access to the audit directory can still rewrite the whole tail with new hashes, or cut lines off the end. Only a copy outside the machine shows that: the OTLP export, or the `head` from `audit verify` stored elsewhere.
 - **Isolation with `--unsafe-host`.** The agents then run as the orchestrator's OS user with its files and network.
-- **Behaviour against real models.** The suite runs against mocks, stubs and the real CLIs without credentials. An end-to-end run with real model calls has not been verified.
+- **Behaviour against real models.** The suite runs against mocks, stubs and the real CLIs without credentials. One small task has gone from contract to pull request with real Claude and Codex calls ([run on 29 December 2026](https://github.com/noktohq/nokto-agent-orchestrator/actions/runs/52441388825)). That does not show how the models handle larger tasks. The scope guard has only been triggered by fake agents: in the same run Claude stayed within scope on its own.
 
 See [SECURITY.md](SECURITY.md#known-limitations) for the full list.
 
@@ -486,7 +486,9 @@ a pinned gitleaks release, then `gitleaks` secret scanning over the diff).
 task from contract to pull request in a test repository, with the real CLIs in
 the sandbox, checked through the GitHub API and cleaned up afterwards. It makes
 paid model calls and runs only once a test repository and its secrets are set
-up (see [RUNBOOK.md](RUNBOOK.md#e2e-smoke-test)). It has not run yet.
+up (see [RUNBOOK.md](RUNBOOK.md#e2e-smoke-test)). The
+smoke task passed on 29 December 2026, started by hand. The weekly run is off
+until `E2E_REPO` is set.
 
 ## Reproducible testing
 

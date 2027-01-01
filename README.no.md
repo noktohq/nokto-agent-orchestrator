@@ -47,7 +47,7 @@ Ikke garantert:
 - **En fullstendig kostnadsgrense.** Kall til Codex og Gemini regnes med i budsjettet bare når du setter prisen deres, og da som et anslag. Et kall som stoppes av timeout, frist eller kansellering, telles, men kostnaden er ukjent hvis leverandøren ikke rakk å oppgi den. `unpricedCalls` viser hvor mange kall som mangler fullstendig kostnad.
 - **En auditlogg som ikke kan manipuleres.** Hashkjeden viser en endret, fjernet, innsatt eller flyttet linje. Den som har skrivetilgang til auditkatalogen, kan likevel skrive om hele halen med nye hasher, eller kutte linjer fra slutten. Bare en kopi utenfor maskinen viser det: OTLP-eksporten, eller `head` fra `audit verify` lagret et annet sted.
 - **Isolasjon med `--unsafe-host`.** Agentene kjører da som orkestratorens OS-bruker, med dens filer og nettverk.
-- **Atferd mot ekte modeller.** Testsuiten kjører mot mocker, stubber og de ekte CLI-ene uten legitimasjon. En ende-til-ende-kjøring med ekte modellkall er ikke verifisert.
+- **Atferd mot ekte modeller.** Testsuiten kjører mot mocker, stubber og de ekte CLI-ene uten legitimasjon. Én liten oppgave har gått fra kontrakt til pull request med ekte kall til Claude og Codex ([kjøring 29. desember 2026](https://github.com/noktohq/nokto-agent-orchestrator/actions/runs/52441388825)). Det viser ikke hvordan modellene håndterer større oppgaver. Scope-vakten er bare utløst av falske agenter: i samme kjøring holdt Claude seg innenfor scope selv.
 
 Se [SECURITY.md](SECURITY.md#known-limitations) for hele listen.
 
@@ -485,7 +485,9 @@ med `gitleaks`).
 på én fil fra kontrakt til pull request i et testrepo, med de ekte CLI-ene i
 sandboxen, kontrollert via GitHub-API-et og ryddet etterpå. Den gjør betalte
 modellkall og kjører først når et testrepo og hemmelighetene er satt opp (se
-[RUNBOOK.no.md](RUNBOOK.no.md#e2e-røyktest)). Den har ikke kjørt ennå.
+[RUNBOOK.no.md](RUNBOOK.no.md#e2e-røyktest)). Røyktesten
+besto 29. desember 2026, startet for hånd. Den ukentlige kjøringen er av til
+`E2E_REPO` er satt.
 
 ## Kostnadskontroll
 
